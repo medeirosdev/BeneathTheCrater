@@ -53,6 +53,8 @@ var _pedacos: Array[Dictionary] = []
 var _t_destrocos := 0.0
 var _raiz: Node3D
 var _partes: Dictionary = {}
+## Escala extra por parte (ex.: bolsa maior). Aplicada a cada quadro.
+var escala_partes: Dictionary = {}
 var _repouso: Dictionary = {}
 var _malhas: Array[MeshInstance3D] = []
 
@@ -118,6 +120,35 @@ func tem_parte(nome: String) -> bool:
 	return _partes.has(nome)
 
 
+## Nó de uma parte (para prender luzes/partículas nela). null se não existir.
+func no_parte(nome: String) -> Node3D:
+	return _partes.get(nome)
+
+
+## Aura elemental (cor.a = força) nas malhas das partes dadas; vazio = corpo todo.
+func definir_aura(cor: Color, partes: Array = []) -> void:
+	var alvos: Array = []
+	if partes.is_empty():
+		alvos = _malhas
+	else:
+		for nome: String in partes:
+			if _partes.has(nome):
+				for filho in _partes[nome].get_children():
+					if filho is MeshInstance3D:
+						alvos.append(filho)
+	for m: MeshInstance3D in alvos:
+		m.set_instance_shader_parameter("aura", cor)
+
+
+## Tinge as malhas das partes dadas (cor.a = quanto).
+func definir_tinta(cor: Color, partes: Array) -> void:
+	for nome: String in partes:
+		if _partes.has(nome):
+			for filho in _partes[nome].get_children():
+				if filho is MeshInstance3D and filho.name == "Malha":
+					filho.set_instance_shader_parameter("tinta", cor)
+
+
 # --- Laço ---------------------------------------------------------------------
 
 func _process(delta: float) -> void:
@@ -136,6 +167,9 @@ func _process(delta: float) -> void:
 
 	for nome in _partes:
 		_partes[nome].transform = _repouso[nome]
+	for nome in escala_partes:
+		if _partes.has(nome):
+			_partes[nome].scale = Vector3.ONE * escala_partes[nome]
 	_raiz.transform = Transform3D.IDENTITY
 
 	match locomocao:
@@ -164,6 +198,7 @@ func _bipede() -> void:
 	_rot("tronco", Vector3.UP, sin(c) * 0.08 * a)
 	_rot("cabeca", Vector3.RIGHT, sin(_t * 1.7) * 0.04)
 	_rot("cabeca", Vector3.UP, sin(_t * 0.6) * 0.15 * (1.0 - a))
+	_rot("bolsa", Vector3.RIGHT, absf(sin(c)) * 0.12 * a + respira * 0.03)
 
 
 func _aranha() -> void:
@@ -206,7 +241,9 @@ func _extras() -> void:
 
 func _atacar(p: float) -> void:
 	var investida := sin(clampf((p - 0.4) / 0.6, 0.0, 1.0) * PI)
-	if _partes.has("braco_d"):
+	if _partes.has("bolsa"):
+		_golpe_bolsa(p)
+	elif _partes.has("braco_d"):
 		var ang: float
 		if p < 0.45:
 			ang = lerpf(0.0, -2.6, ease(p / 0.45, 0.5))
@@ -228,6 +265,42 @@ func _atacar(p: float) -> void:
 			_rot(nome, Vector3.RIGHT, -1.0 * empina + 0.4 * investida)
 		_raiz.position.z += investida * 0.3
 		_raiz.scale = Vector3.ONE * (1.0 + 0.08 * investida)
+
+
+## O explorador gira a bolsa por cima do ombro e a esmaga na frente.
+func _golpe_bolsa(p: float) -> void:
+	var ang: float
+	var corpo: float
+	if p < 0.3:  # puxa a bolsa para trás e se abaixa
+		var k := ease(p / 0.3, 0.5)
+		ang = lerpf(0.0, -0.5, k)
+		corpo = lerpf(0.0, -0.2, k)
+	elif p < 0.5:  # arco por cima da cabeça até o chão
+		var k := ease((p - 0.3) / 0.2, 2.2)
+		ang = lerpf(-0.5, 3.75, k)
+		corpo = lerpf(-0.2, 0.45, k)
+	elif p < 0.66:  # impacto
+		ang = 3.75
+		corpo = 0.45
+	else:  # recolhe
+		var k := ease((p - 0.66) / 0.34, 0.45)
+		ang = lerpf(3.75, 0.0, k)
+		corpo = lerpf(0.45, 0.0, k)
+	_rot("tronco", Vector3.RIGHT, corpo)
+	_rot("bolsa", Vector3.RIGHT, ang)
+	# bolsa estica no ar e achata no impacto
+	if _partes.has("bolsa"):
+		var achata := 0.0
+		if p >= 0.48 and p < 0.66:
+			achata = sin((p - 0.48) / 0.18 * PI)
+		var esc: float = escala_partes.get("bolsa", 1.0)
+		_partes["bolsa"].scale = Vector3(1.0 + 0.25 * achata, 1.0 - 0.2 * achata, 1.0 + 0.15 * achata) * esc
+	var braco := clampf(ang, -0.5, 3.0) / 3.0
+	_rot("braco_d", Vector3.RIGHT, -2.9 * braco)
+	_rot("braco_e", Vector3.RIGHT, -2.9 * braco)
+	_rot("cabeca", Vector3.RIGHT, corpo * 0.4)
+	_raiz.position.z += maxf(0.0, corpo) * 0.35
+	_raiz.position.y -= maxf(0.0, corpo) * 0.12
 
 
 func _magia(p: float) -> void:

@@ -58,6 +58,16 @@ static func criar(nome: String) -> ArrayMesh:
 		"cristais_gelo": return cristais_gelo()
 		"saco_moedas": return saco_moedas()
 		"tanque_agua": return tanque_agua()
+		"arco": return arco()
+		"sarcofago": return sarcofago(false)
+		"sarcofago_aberto": return sarcofago(true)
+		"velas": return velas()
+		"ossos": return ossos()
+		"corda": return corda()
+		"item_brasa_viva": return item_brasa_viva()
+		"item_cristal_gelo": return item_cristal_gelo()
+		"item_fragmento_meteoro": return item_fragmento_meteoro()
+		"item_lagrima_abismo": return item_lagrima_abismo()
 	push_error("Modelo desconhecido: %s" % nome)
 	return ArrayMesh.new()
 
@@ -82,6 +92,10 @@ static func rig(nome: String) -> RigVoxel:
 
 ## Piso de pedra 2 x 2 m com rejunte, pedras soltas e manchas de gelo.
 static func chao_pedra(semente: int) -> ArrayMesh:
+	return _chao(semente).construir()
+
+
+static func _chao(semente: int) -> VoxelBuilder:
 	var v := VoxelBuilder.new(S)
 	for x in 20:
 		for z in 20:
@@ -98,7 +112,7 @@ static func chao_pedra(semente: int) -> ArrayMesh:
 			for y in altura + 1:
 				v.por(Vector3i(x, y, z), cor)
 	v.geada(GELO, 0.2, semente * 13, true, 0.12)
-	return v.construir()
+	return v
 
 
 ## Parede de tijolos 2 m de largura x 3 m de altura, com gelo,
@@ -311,4 +325,193 @@ static func tanque_agua() -> ArrayMesh:
 	v.caixa(Vector3i(3, 3, -6), Vector3i(5, 4, -4), Color("#ffb347"), 2.0)
 	v.caixa(Vector3i(4, 2, -10), Vector3i(10, 3, -9), MADEIRA.darkened(0.3))
 	v.geada(GELO, 0.25, 91, true, 0.15)
+	return v.construir()
+
+
+# =============================================================================
+# PEÇAS DAS SALAS GERADAS
+# =============================================================================
+
+## Piso na beira do abismo: o mesmo piso com um bloco de rocha irregular embaixo.
+## A base da malha fica 1,2 m abaixo do topo: posicione em y = -1.0.
+static func chao_borda(semente: int) -> ArrayMesh:
+	var v := _chao(semente)
+	for x in 20:
+		for z in 20:
+			var fundo := -4 - int(VoxelBuilder.aleatorio(Vector3i(x / 3, 0, z / 3), semente + 5) * 8.0)
+			for y in range(fundo, 0):
+				v.por(Vector3i(x, y, z), PEDRA_ESC.lerp(PEDRA, VoxelBuilder.aleatorio(Vector3i(x, y / 3, z), 2) * 0.4))
+	v.geada(GELO, 0.35, semente * 3, false, 0.2)
+	return v.construir()
+
+
+## Passagem aberta (substitui uma peça de parede de 2 m).
+static func arco() -> ArrayMesh:
+	var v := VoxelBuilder.new(S)
+	v.caixa(Vector3i(-10, 0, 0), Vector3i(-7, 29, 5), PEDRA_CLARA)
+	v.caixa(Vector3i(6, 0, 0), Vector3i(9, 29, 5), PEDRA_CLARA)
+	v.caixa(Vector3i(-10, 24, 0), Vector3i(9, 29, 5), PEDRA_CLARA)
+	v.caixa(Vector3i(-6, 22, 0), Vector3i(-5, 23, 5), PEDRA_CLARA)
+	v.caixa(Vector3i(4, 22, 0), Vector3i(5, 23, 5), PEDRA_CLARA)
+	v.caixa(Vector3i(-10, 26, 6), Vector3i(9, 26, 6), PEDRA_ESC)
+	for y in range(0, 24, 4):
+		for x in [-7, 6]:
+			v.pintar(Vector3i(x, y, 5), PEDRA_ESC)
+	v.geada(GELO, 0.15, 17, false, 0.15)
+	for x in range(-6, 6):
+		var r := VoxelBuilder.aleatorio(Vector3i(x, 0, 0), 23)
+		if r < 0.5:
+			v.caixa(Vector3i(x, 21 - int(r * 8.0), 3), Vector3i(x, 21, 3), GELO, 0.2, 0.1)
+	return v.construir()
+
+
+## Mureta: parede baixa usada nos lados virados para a câmera.
+static func parede_baixa(semente: int) -> ArrayMesh:
+	var v := VoxelBuilder.new(S)
+	for y in 6:
+		var fileira := y / 3
+		for x in 20:
+			var xs := x + (fileira % 2) * 3
+			var argamassa := (y % 3 == 2) or (xs % 6 == 5)
+			var tom := VoxelBuilder.aleatorio(Vector3i(xs / 6, fileira, 0), semente)
+			var cor := PEDRA_ESC if argamassa else PEDRA.lerp(PEDRA_CLARA, tom * 0.7)
+			for z in (3 if argamassa else 4):
+				v.por(Vector3i(x, y, z), cor)
+	v.caixa(Vector3i(0, 6, 0), Vector3i(19, 6, 4), PEDRA_ESC)
+	v.geada(GELO, 0.1, semente * 5, true, 0.15)
+	return v.construir()
+
+
+static func sarcofago(aberto: bool) -> ArrayMesh:
+	var v := VoxelBuilder.new(S)
+	var pedra := Color("#5d5a62")
+	v.caixa(Vector3i(-4, 0, -9), Vector3i(3, 5, 8), pedra)
+	v.caixa(Vector3i(-4, 0, -9), Vector3i(3, 0, 8), PEDRA_ESC)
+	for z in range(-8, 8, 4):
+		v.caixa(Vector3i(-4, 2, z), Vector3i(-4, 3, z + 1), PEDRA_ESC)
+		v.caixa(Vector3i(3, 2, z), Vector3i(3, 3, z + 1), PEDRA_ESC)
+	var dz := 5 if aberto else 0
+	var dx := 2 if aberto else 0
+	v.caixa(Vector3i(-5 + dx, 6, -10 + dz), Vector3i(4 + dx, 6, 9 + dz), PEDRA_CLARA)
+	# Figura entalhada na tampa
+	v.esfera(Vector3(0 + dx, 7, -6 + dz), 1.6, PEDRA_CLARA.lightened(0.1))
+	v.caixa(Vector3i(-2 + dx, 7, -4 + dz), Vector3i(1 + dx, 7, 5 + dz), PEDRA_CLARA.lightened(0.1))
+	v.caixa(Vector3i(-1 + dx, 8, -2 + dz), Vector3i(0 + dx, 8, 1 + dz), Color("#59e1ff"), 1.0, 0.2)
+	if aberto:
+		v.caixa(Vector3i(-3, 5, -8), Vector3i(2, 5, -6), Color("#0a0a0e"))
+		v.por(Vector3i(-1, 5, -7), Color("#9ff0ff"), 2.0)
+	v.geada(GELO, 0.2, 33)
+	return v.construir()
+
+
+static func velas() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.04)
+	var cera := Color("#e8dcc0")
+	v.caixa(Vector3i(-4, 0, -3), Vector3i(3, 0, 3), cera.darkened(0.1))
+	for c in [Vector3i(-3, 0, -2), Vector3i(0, 0, -1), Vector3i(2, 0, 1), Vector3i(-2, 0, 2), Vector3i(1, 0, -3)]:
+		var h := 3 + int(VoxelBuilder.aleatorio(c, 4) * 6.0)
+		v.caixa(c + Vector3i(0, 1, 0), c + Vector3i(0, h, 0), cera)
+		v.por(c + Vector3i(0, h + 1, 0), FOGO_CLARO, 3.5)
+		v.por(c + Vector3i(0, h + 2, 0), FOGO, 3.0)
+	return v.construir()
+
+
+static func ossos() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.05)
+	var osso := Color("#d8cfb8")
+	v.esfera(Vector3(0, 2, 0), 2.2, osso)
+	v.esvaziar(Vector3i(-3, -3, -3), Vector3i(3, -1, 3))
+	v.por(Vector3i(-1, 2, 2), Color("#1a1612"))
+	v.por(Vector3i(0, 2, 2), Color("#1a1612"))
+	v.caixa(Vector3i(-1, 0, 2), Vector3i(0, 0, 3), osso.darkened(0.1))
+	v.linha(Vector3(4, 0, -3), Vector3(9, 0, 1), osso)
+	v.linha(Vector3(-6, 0, 3), Vector3(-2, 0, 6), osso)
+	v.linha(Vector3(5, 0, 4), Vector3(7, 0, 7), osso)
+	v.caixa(Vector3i(-7, 0, -4), Vector3i(-4, 0, -3), osso.darkened(0.15))
+	return v.construir()
+
+
+## Corda pendurada lá de cima (por onde os exploradores descem).
+static func corda() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.05)
+	for y in range(0, 120):
+		var cor := Color("#8a7350") if (y / 2) % 2 == 0 else Color("#6b5a40")
+		v.por(Vector3i(0, y, 0), cor)
+	for i in 14:
+		var ang := TAU * i / 14.0
+		v.por(Vector3i(roundi(cos(ang) * 3.0), 0, roundi(sin(ang) * 3.0)), Color("#7a6648"))
+		v.por(Vector3i(roundi(cos(ang) * 2.0), 1, roundi(sin(ang) * 2.0)), Color("#8a7350"))
+	return v.construir()
+
+
+## Tanque de água de tamanho livre (em voxels). Borda no nível do piso quando
+## posicionado em y = -1.0.
+static func tanque(largura: int, profundidade: int, semente: int) -> ArrayMesh:
+	var v := VoxelBuilder.new(S)
+	var fundo := Color("#2b3d44")
+	var x0 := -largura / 2
+	var z0 := -profundidade / 2
+	var x1 := x0 + largura - 1
+	var z1 := z0 + profundidade - 1
+	v.caixa(Vector3i(x0, 0, z0), Vector3i(x1, 1, z1), fundo)
+	for x in range(x0, x1 + 1):
+		for z in range(z0, z1 + 1):
+			var borda := x < x0 + 2 or x > x1 - 2 or z < z0 + 2 or z > z1 - 2
+			if borda:
+				for y in range(2, 12):
+					v.por(Vector3i(x, y, z), PEDRA.lerp(PEDRA_CLARA, VoxelBuilder.aleatorio(Vector3i(x / 3, y / 2, z / 3), semente) * 0.6))
+			elif VoxelBuilder.aleatorio(Vector3i(x / 2, 0, z / 2), semente + 1) > 0.8:
+				v.por(Vector3i(x, 2, z), PEDRA_ESC)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = semente
+	for i in maxi(1, largura * profundidade / 500):
+		var c := Vector3(rng.randf_range(x0 + 4, x1 - 4), 2, rng.randf_range(z0 + 4, z1 - 4))
+		v.cristal(c, Vector3(rng.randf_range(-0.4, 0.4), 1, rng.randf_range(-0.4, 0.4)), rng.randf_range(2.5, 5.0), 1.0, GELO_BRILHO, 1.2)
+	v.geada(GELO, 0.3, semente, true, 0.15)
+	return v.construir()
+
+
+# --- Itens da bolsa (flutuam e giram no chão das salas) ----------------------
+
+static func item_brasa_viva() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.045)
+	v.esfera(Vector3(0, 0, 0), 3.2, Color("#3a2018"))
+	v.veias(FOGO, 3.5, 21, 0.12, 0.35)
+	for p: Vector3i in v.voxels.keys():
+		if VoxelBuilder.aleatorio(p, 4) > 0.82:
+			v.pintar(p, FOGO_CLARO, 4.0)
+	v.esfera(Vector3(0, 0.5, 0), 1.6, Color("#ffb347"), 4.5)
+	return v.construir()
+
+
+static func item_cristal_gelo() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.045)
+	v.cristal(Vector3(0, -3, 0), Vector3(0, 1, 0), 9.0, 2.2, GELO_BRILHO, 1.6)
+	v.cristal(Vector3(1, -2, 1), Vector3(0.7, 1, 0.3), 5.0, 1.2, Color("#d6f6ff"), 2.0)
+	v.cristal(Vector3(-1, -2, -1), Vector3(-0.6, 1, -0.4), 4.5, 1.1, GELO_BRILHO, 1.8)
+	return v.construir()
+
+
+static func item_fragmento_meteoro() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.045)
+	v.elipsoide(Vector3(0, 0, 0), Vector3(3.6, 2.8, 3.0), Color("#1c1a1f"))
+	v.esvaziar(Vector3i(1, 1, -4), Vector3i(4, 4, 4))
+	v.veias(Color("#ff3b2f"), 4.0, 7, 0.14, 0.3)
+	for p: Vector3i in v.voxels.keys():
+		if VoxelBuilder.aleatorio(p, 9) > 0.9:
+			v.pintar(p, Color("#ff9a45"), 4.0)
+	return v.construir()
+
+
+static func item_lagrima_abismo() -> ArrayMesh:
+	var v := VoxelBuilder.new(0.045)
+	for y in range(-3, 6):
+		var r := 3.0 * (1.0 - pow(maxf(0.0, (y + 0.5) / 6.0), 1.3)) if y >= 0 else sqrt(maxf(0.0, 9.0 - pow(y + 0.5, 2)))
+		for x in range(-4, 4):
+			for z in range(-4, 4):
+				var d := Vector2(x + 0.5, z + 0.5).length()
+				if d <= r:
+					var cor := Color("#b45cff").lerp(Color("#f0d8ff"), clampf(1.0 - d / maxf(r, 0.1), 0.0, 1.0) * 0.6)
+					v.por(Vector3i(x, y, z), cor, 2.5 if d < r * 0.6 else 1.4, 0.1)
+	v.por(Vector3i(-1, 1, 2), Color.WHITE, 4.0, 0.05)
 	return v.construir()

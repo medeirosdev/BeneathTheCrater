@@ -121,7 +121,8 @@ static func explorador() -> VoxelBuilder:
 	v.caixa_espelho(Vector3i(-3, 7, 2), Vector3i(-3, 11, 2), correia)
 	v.caixa_espelho(Vector3i(-3, 9, 3), Vector3i(-3, 9, 3), argola, 0.0, 0.35)
 	v.caixa_espelho(Vector3i(-3, 11, -3), Vector3i(-3, 12, -2), correia)
-	# Saco enorme
+	# Saco enorme: é a arma do explorador (parte própria para girar no golpe)
+	v.parte("bolsa", Vector3(0, 13, -3), "tronco")
 	v.elipsoide(Vector3(0, 10.0, -7.5), Vector3(6.8, 6.5, 4.5), saco)
 	v.caixa(Vector3i(-1, 16, -9), Vector3i(0, 17, -7), Color("#283640"))
 	v.caixa(Vector3i(-2, 15, -9), Vector3i(1, 15, -7), correia)
@@ -134,6 +135,7 @@ static func explorador() -> VoxelBuilder:
 			if d >= 1.5 and d <= 2.6:
 				v.por(Vector3i(x, y, -13), argola, 0.0, 0.35)
 	v.geada(GELO, 0.35, 12)
+	v.parte("tronco")
 	# Manto: ombro e costas
 	v.caixa(Vector3i(-7, 10, -3), Vector3i(-3, 11, 2), laranja)
 	v.caixa(Vector3i(-6, 6, -3), Vector3i(-4, 9, -3), laranja)

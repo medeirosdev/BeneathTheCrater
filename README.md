@@ -6,24 +6,55 @@ Um meteoro caiu e matou metade do planeta. O impacto alterou o núcleo da Terra 
 Os sobreviventes se refugiaram dentro da própria cratera. Os andares mais fundos estão selados e são monitorados.
 Poucos são escolhidos para descer e descobrir o que há no fundo. Você é um deles.
 
-![Vitrine](capturas/vitrine_geral.png)
+![Menu](capturas/menu.png)
 
-| Frente | Costas |
+## Como jogar
+```bash
+godot --path .
+```
+Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com seed** repete um mapa (números ou palavras viram seed).
+
+| Tecla | Ação |
 |---|---|
-| ![Explorador](capturas/explorador_frente.png) | ![Explorador costas](capturas/explorador_costas.png) |
+| WASD | andar |
+| Espaço | golpe de bolsa |
+| E | pegar item · abrir baú · revirar corpo · romper o selo |
+| Tab / I | bolsa e equipamento (W/S escolher, X largar) |
+| Esc | pausa |
 
-## Como abrir
-```bash
-godot -e --path .
-```
-Aperte **F5** para abrir a vitrine dos modelos.
+## Exploração
+Cada andar é gerado por seed e mostrado **uma sala por vez**, com transição nas portas. Ele tem de 8 a 12 salas em grade, com laços, uma entrada, um acampamento com o mercador e a **câmara do selo**, onde um golem guardião protege a descida.
 
-Controles: arrastar o mouse gira · roda dá zoom · WASD move · Q/E gira · Tab foca o próximo modelo · R volta à visão geral · L mostra/esconde nomes.
+Tipos de sala: salão, cripta congelada, salão alagado, caverna de cristal, ponte sobre o abismo, acampamento e câmara do selo. A descrição de cada sala é um dicionário no formato JSON ([`gerador_andar.gd`](scripts/gerador/gerador_andar.gd)), para uma LLM local preencher depois.
 
-Para ver um modelo sozinho:
-```bash
-godot --path . res://scenes/vitrine/vitrine.tscn -- --modelo=explorador
-```
+| Salão alagado | Ponte sobre o abismo |
+|---|---|
+| ![Lago](capturas/sala_lago.png) | ![Ponte](capturas/sala_ponte.png) |
+| **Cripta congelada** | **Câmara do selo** |
+| ![Cripta](capturas/sala_cripta.png) | ![Escada](capturas/sala_escada.png) |
+
+Ao morrer, o corpo e tudo que você carregava ficam na sala, e outro explorador desce pela corda. Dá para voltar e revirar o corpo.
+
+## A bolsa é a arma
+O explorador ataca girando o saco por cima do ombro. **Tudo que vai dentro da bolsa muda o golpe:**
+
+- **Armas** (espada, adaga, machado, martelo, lança, foice, picareta, cajado, maça): somam dano, crítico e alcance, e aparecem saindo da bolsa.
+- **Essências:** Brasa Viva (queima), Cristal de Gelo (deixa lento e, no nível III, congela), Fragmento de Meteoro (explosão em área) e Lágrima do Abismo (rouba vida). Itens iguais sobem o nível.
+- **Combinações:** Choque Térmico (fogo + gelo), Erupção (fogo + meteoro), Granizo (gelo + meteoro), Chama Faminta (abismo + fogo).
+
+Equipamento: **bolsas** maiores (mais espaço, e a bolsa cresce no modelo), **capacetes** (o de minerador acende um farol) e **amuletos**.
+
+## Itens
+Os itens são gerados combinando 25 bases, 13 materiais, 12 prefixos, 12 sufixos e 5 raridades ([`itens.gd`](scripts/jogo/itens.gd)). Isso dá milhares de itens com nome próprio, como *Machado de Obsidiana Faminto do Explorador*. Há ainda 13 lendários únicos com poderes próprios, por exemplo o *Capacete do Vigia Selado*, que revela o mapa, e o *Medalhão da Segunda Chance*.
+
+Raridades: **Comum**, **Incomum**, **Raro**, **Épico** e **Lendário**. Épicos e lendários marcam o chão com um feixe de luz. Nenhum item passa de 950 moedas.
+
+![Arsenal](capturas/arsenal.png)
+
+## Vitrines
+No menu: **Bestiário** (criaturas e animações), **Arsenal** (itens sorteados; N troca a seed, ↑↓ muda o andar) e **Vitrine** (diorama dos modelos). Esc volta ao menu.
+
+Testes automáticos: `-- --auto=1` liga um bot que explora, luta, pega itens e desce. `-- --captura=x.png` salva uma imagem.
 
 ## Bestiário
 ![Bestiário](capturas/bestiario.gif)

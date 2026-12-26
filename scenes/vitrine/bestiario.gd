@@ -201,6 +201,9 @@ func _focar(indice: int, instantaneo := false) -> void:
 
 
 func _unhandled_input(evento: InputEvent) -> void:
+	if evento.is_action_pressed("ui_cancel"):
+		get_tree().change_scene_to_file("res://scenes/menu/menu.tscn")
+		return
 	if "--write-movie" in OS.get_cmdline_args():
 		return  # gravando vídeo: ignora o teclado
 	if not (evento is InputEventKey and evento.pressed and not evento.echo):

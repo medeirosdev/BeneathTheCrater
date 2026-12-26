@@ -425,6 +425,9 @@ func _processar_camera(delta: float) -> void:
 
 
 func _unhandled_input(evento: InputEvent) -> void:
+	if evento.is_action_pressed("ui_cancel"):
+		get_tree().change_scene_to_file("res://scenes/menu/menu.tscn")
+		return
 	if evento is InputEventMouseButton:
 		var b := evento as InputEventMouseButton
 		match b.button_index:

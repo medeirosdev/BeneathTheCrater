@@ -1,0 +1,176 @@
+class_name Bolsa
+extends RefCounted
+## A bolsa do explorador é a arma dele. Tudo que vai dentro dela (armas e
+## essências) muda o golpe; o equipamento (bolsa, capacete, amuleto) soma
+## stats. Elementos iguais sobem de nível e elementos diferentes se combinam.
+## Quando o explorador morre, tudo fica com o corpo.
+
+const MAX_ESPACOS := 12
+
+const ELEMENTOS := {
+	"fogo": {"nome": "Fogo", "cor": Color("#ff7a1f"), "efeito": "queimam"},
+	"gelo": {"nome": "Gelo", "cor": Color("#7fe8ff"), "efeito": "congelam"},
+	"meteoro": {"nome": "Meteoro", "cor": Color("#ff3b2f"), "efeito": "explodem em área"},
+	"abismo": {"nome": "Abismo", "cor": Color("#b45cff"), "efeito": "roubam vida"},
+}
+
+## Combinações de dois elementos e o bônus que dão.
+const COMBOS := {
+	"fogo+gelo": {"nome": "Choque Térmico", "texto": "+1 de dano"},
+	"fogo+meteoro": {"nome": "Erupção", "texto": "a explosão também queima"},
+	"gelo+meteoro": {"nome": "Granizo", "texto": "a explosão também congela"},
+	"abismo+fogo": {"nome": "Chama Faminta", "texto": "queimar também cura"},
+}
+
+## Armas e essências dentro da bolsa.
+var itens: Array[Dictionary] = []
+## Equipamento: "bolsa", "capacete", "amuleto" (Dictionary vazio = nada).
+var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}}
+
+
+func capacidade() -> int:
+	return clampi(int(equipado["bolsa"]["stats"].get("capacidade", 4.0)), 1, MAX_ESPACOS)
+
+
+func cheia() -> bool:
+	return itens.size() >= capacidade()
+
+
+## Vai para dentro da bolsa (armas e essências)?
+static func vai_dentro(item: Dictionary) -> bool:
+	return Itens.categoria(item) in ["arma", "essencia"]
+
+
+func adicionar(item: Dictionary) -> bool:
+	if cheia() or not vai_dentro(item):
+		return false
+	itens.append(item)
+	return true
+
+
+## Equipa e devolve o que estava no lugar (vazio se nada). Se a nova bolsa
+## for menor, o que não couber também é devolvido (em "sobra").
+func equipar(item: Dictionary) -> Dictionary:
+	var slot := Itens.categoria(item)
+	var antigo: Dictionary = equipado[slot]
+	equipado[slot] = item
+	var sobra: Array[Dictionary] = []
+	while itens.size() > capacidade():
+		sobra.append(itens.pop_back())
+	return {"antigo": antigo, "sobra": sobra}
+
+
+func remover(item: Dictionary) -> void:
+	itens.erase(item)
+
+
+## Tira tudo (ao morrer) e devolve o que havia; o novo explorador começa com
+## um saco de lona.
+func esvaziar() -> Array[Dictionary]:
+	var tudo: Array[Dictionary] = itens.duplicate()
+	for slot: String in equipado:
+		var it: Dictionary = equipado[slot]
+		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0):
+			tudo.append(it)
+	itens.clear()
+	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}}
+	return tudo
+
+
+## Soma de um stat em tudo que conta (bolsa + equipamento).
+func stat(nome: String) -> float:
+	var total := 0.0
+	for it in itens:
+		total += it["stats"].get(nome, 0.0)
+	for slot: String in equipado:
+		var it: Dictionary = equipado[slot]
+		if not it.is_empty():
+			total += it["stats"].get(nome, 0.0)
+	return total
+
+
+func tem_poder(poder: String) -> bool:
+	for slot: String in equipado:
+		if equipado[slot].get("poder", "") == poder:
+			return true
+	for it in itens:
+		if it.get("poder", "") == poder:
+			return true
+	return false
+
+
+func nivel(elemento: String) -> int:
+	return int(stat(elemento))
+
+
+## Elementos presentes, do mais forte ao mais fraco.
+func elementos() -> Array[String]:
+	var lista: Array[String] = []
+	for el: String in ELEMENTOS:
+		if nivel(el) > 0:
+			lista.append(el)
+	lista.sort_custom(func(a, b): return nivel(a) > nivel(b))
+	return lista
+
+
+func tem_combo(a: String, b: String) -> bool:
+	return nivel(a) > 0 and nivel(b) > 0
+
+
+func combos() -> Array[String]:
+	var lista: Array[String] = []
+	for chave: String in COMBOS:
+		var par := chave.split("+")
+		if tem_combo(par[0], par[1]):
+			lista.append(COMBOS[chave]["nome"])
+	return lista
+
+
+## Dano do golpe de bolsa: 1 + a melhor arma inteira + 35% das outras +
+## peso da bolsa e do equipamento (+1 do Choque Térmico).
+func dano() -> int:
+	var danos: Array[float] = []
+	for it in itens:
+		danos.append(it["stats"].get("dano", 0.0))
+	danos.sort()
+	danos.reverse()
+	var total := 1.0
+	for i in danos.size():
+		total += danos[i] if i == 0 else danos[i] * 0.35
+	for slot: String in equipado:
+		if not equipado[slot].is_empty():
+			total += equipado[slot]["stats"].get("dano", 0.0)
+	if tem_combo("fogo", "gelo"):
+		total += 1.0
+	return maxi(1, roundi(total))
+
+
+## Cor média dos elementos (pesada pelo nível); alpha = força da aura.
+func cor_aura() -> Color:
+	var soma := Color(0, 0, 0, 0)
+	var total := 0
+	for el in elementos():
+		var n := nivel(el)
+		var c: Color = ELEMENTOS[el]["cor"]
+		soma += Color(c.r * n, c.g * n, c.b * n, 0)
+		total += n
+	if total == 0:
+		return Color(0, 0, 0, 0)
+	return Color(soma.r / total, soma.g / total, soma.b / total, minf(1.6, 0.45 + 0.18 * total))
+
+
+## "Dano 4 · Fogo II · Gelo I  —  Choque Térmico"
+func descricao_golpe() -> String:
+	var partes: Array[String] = ["Dano %d" % dano()]
+	for el in elementos():
+		partes.append("%s %s" % [ELEMENTOS[el]["nome"], _romano(nivel(el))])
+	var texto := " · ".join(partes)
+	var c := combos()
+	if not c.is_empty():
+		texto += "   —   " + " · ".join(c)
+	return texto
+
+
+static func _romano(n: int) -> String:
+	var r := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+	return r[n] if n < r.size() else str(n)

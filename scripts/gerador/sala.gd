@@ -1,0 +1,823 @@
+class_name Sala
+extends Node3D
+## Monta UMA sala a partir da sua descrição (Dictionary do GeradorAndar).
+## Só a sala atual existe na cena; ao passar por uma porta, outra é montada.
+##
+## Coordenadas: a sala é centrada na origem. Ela tem `w` x `d` peças de 2 m,
+## então vai de x = -w..w e z = -d..d. Norte = -Z, Sul = +Z, Leste = +X, Oeste = -X.
+## As paredes Norte e Oeste são altas; Sul e Leste são muretas (a câmera olha de SE).
+
+const DIRS := ["n", "s", "l", "o"]
+
+var def: Dictionary
+var w: int
+var d: int
+var cx: int
+var cz: int
+## Células andáveis: Vector2i(i, j) -> true
+var chao: Dictionary = {}
+## Obstáculos circulares: [Vector2(x, z), raio]
+var obstaculos: Array = []
+## Inimigos vivos: {rig, indice, nome, hp, recarga}
+var inimigos: Array[Dictionary] = []
+## Itens no chão: {item (o dicionário salvo em def), no, pos}
+var itens_chao: Array[Dictionary] = []
+## Corpos de exploradores com itens: {def (o dicionário salvo), no, pos}
+var corpos_com_bolsa: Array[Dictionary] = []
+## Baús: {def, indice, no, luz, pos}
+var baus: Array[Dictionary] = []
+
+var _rng := RandomNumberGenerator.new()
+var _ocupadas: Dictionary = {}
+var _luzes_fogo: Array[OmniLight3D] = []
+var _chamas: Array[Node3D] = []
+var _t := 0.0
+
+static var _malhas: Dictionary = {}
+static var _material_agua: ShaderMaterial
+
+
+func montar(definicao: Dictionary) -> void:
+	def = definicao
+	w = def["largura"]
+	d = def["profundidade"]
+	cx = w / 2
+	cz = d / 2
+	_rng.seed = def["semente"]
+	name = "Sala_%d" % def["id"]
+
+	for i in w:
+		for j in d:
+			chao[Vector2i(i, j)] = true
+	var pocas: Array[Rect2i] = []
+	if def["tipo"] == "lago":
+		pocas = _quadrantes()
+		for r in pocas:
+			for i in range(r.position.x, r.end.x):
+				for j in range(r.position.y, r.end.y):
+					chao.erase(Vector2i(i, j))
+	var abismo: bool = def["tipo"] == "ponte"
+	if abismo:
+		_ponte()
+
+	_piso(abismo)
+	_paredes(abismo)
+	match def["tipo"]:
+		"entrada": _entrada()
+		"salao": _salao()
+		"cripta": _cripta()
+		"lago": _lago(pocas)
+		"cristais": _cristais()
+		"ponte": _abismo()
+		"acampamento": _acampamento()
+		"escada": _escada()
+	_corpos()
+	_criar_inimigos()
+	_itens()
+
+
+# --- Consultas ----------------------------------------------------------------
+
+func centro_celula(i: int, j: int) -> Vector3:
+	return Vector3(-w + 1 + 2 * i, 0, -d + 1 + 2 * j)
+
+
+func tem_porta(dir: String) -> bool:
+	return def["portas"][dir] != -1
+
+
+func pos_porta(dir: String) -> Vector3:
+	match dir:
+		"n": return Vector3(centro_celula(cx, 0).x, 0, -d)
+		"s": return Vector3(centro_celula(cx, 0).x, 0, d)
+		"o": return Vector3(-w, 0, centro_celula(0, cz).z)
+		_: return Vector3(w, 0, centro_celula(0, cz).z)
+
+
+## Onde o jogador aparece ao entrar pela porta `dir`.
+func pos_entrada(dir: String) -> Vector3:
+	var p := pos_porta(dir)
+	return p - _normal_porta(dir) * 1.4
+
+
+## Um ponto livre perto do centro (para nascer/reaparecer).
+func ponto_livre() -> Vector3:
+	for raio: float in [0.0, 0.9, 1.6, 2.4, 3.2]:
+		for k in 8:
+			var p := centro_celula(cx, cz) + Vector3(cos(k * TAU / 8.0), 0, sin(k * TAU / 8.0)) * raio
+			if pode_andar(p, 0.4):
+				return p
+	return centro_celula(cx, cz)
+
+
+func pode_andar(p: Vector3, raio: float, flutua := false) -> bool:
+	for dir: String in DIRS:
+		if tem_porta(dir) and _no_vao(p, dir):
+			return true
+	if absf(p.x) > w - raio or absf(p.z) > d - raio:
+		return false
+	if not flutua:
+		# pé quadrado: os 4 cantos precisam estar sobre chão (evita ficar
+		# "colado" na linha entre uma célula de chão e uma de água/abismo)
+		for o in [Vector2(raio, raio), Vector2(-raio, raio), Vector2(raio, -raio), Vector2(-raio, -raio)]:
+			if not chao.has(_celula(p.x + o.x, p.z + o.y)):
+				return false
+	var q := Vector2(p.x, p.z)
+	for ob in obstaculos:
+		if q.distance_to(ob[0]) < ob[1] + raio:
+			return false
+	return true
+
+
+## Caminho (lista de pontos) de `de` até `ate` numa grade de 0.5 m, por BFS.
+## Usado pelo bot de teste e pode servir à IA dos inimigos.
+func caminho(de: Vector3, ate: Vector3, raio := 0.35) -> PackedVector3Array:
+	var passo := 0.5
+	var origem := Vector2i(roundi(de.x / passo), roundi(de.z / passo))
+	var alvo := Vector2i(roundi(ate.x / passo), roundi(ate.z / passo))
+	var veio := {origem: origem}
+	var fila: Array[Vector2i] = [origem]
+	var achou := false
+	var limite := 6000
+	while not fila.is_empty() and limite > 0:
+		limite -= 1
+		var c: Vector2i = fila.pop_front()
+		if c.distance_squared_to(alvo) <= 1:
+			alvo = c
+			achou = true
+			break
+		for v: Vector2i in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+			var n := c + v
+			if veio.has(n):
+				continue
+			if not pode_andar(Vector3(n.x * passo, 0, n.y * passo), raio):
+				continue
+			var meio := (Vector2(c) + Vector2(n)) * 0.5 * passo
+			if not pode_andar(Vector3(meio.x, 0, meio.y), raio):
+				continue
+			veio[n] = c
+			fila.append(n)
+	var pontos := PackedVector3Array()
+	if not achou:
+		return pontos
+	var c := alvo
+	while c != origem:
+		pontos.append(Vector3(c.x * passo, 0, c.y * passo))
+		c = veio[c]
+	pontos.reverse()
+	return pontos
+
+
+## Se o ponto já passou por uma porta, devolve a direção ("n", "s"...). Senão "".
+func saida(p: Vector3) -> String:
+	for dir: String in DIRS:
+		if not tem_porta(dir):
+			continue
+		var porta := pos_porta(dir)
+		var n := _normal_porta(dir)
+		var lateral := absf((p - porta).dot(Vector3(n.z, 0, n.x)))
+		if (p - porta).dot(n) > 0.15 and lateral < 0.8:
+			return dir
+	return ""
+
+
+func _normal_porta(dir: String) -> Vector3:
+	match dir:
+		"n": return Vector3(0, 0, -1)
+		"s": return Vector3(0, 0, 1)
+		"o": return Vector3(-1, 0, 0)
+		_: return Vector3(1, 0, 0)
+
+
+func _no_vao(p: Vector3, dir: String) -> bool:
+	var porta := pos_porta(dir)
+	var n := _normal_porta(dir)
+	var fora := (p - porta).dot(n)
+	var lateral := absf((p - porta).dot(Vector3(n.z, 0, n.x)))
+	return lateral < 0.5 and fora > -0.7 and fora < 1.2
+
+
+func _celula(x: float, z: float) -> Vector2i:
+	return Vector2i(floori((x + w) / 2.0), floori((z + d) / 2.0))
+
+
+# --- Estrutura ----------------------------------------------------------------
+
+func _quadrantes() -> Array[Rect2i]:
+	var lista: Array[Rect2i] = []
+	for faixa_x in [Vector2i(1, cx - 1), Vector2i(cx + 1, w - 2)]:
+		for faixa_z in [Vector2i(1, cz - 1), Vector2i(cz + 1, d - 2)]:
+			if faixa_x.y >= faixa_x.x and faixa_z.y >= faixa_z.x:
+				lista.append(Rect2i(faixa_x.x, faixa_z.x, faixa_x.y - faixa_x.x + 1, faixa_z.y - faixa_z.x + 1))
+	return lista
+
+
+## Ponte: só existe chão numa cruz entre as portas e numa plataforma central.
+func _ponte() -> void:
+	chao.clear()
+	var i0 := 0 if tem_porta("o") else cx
+	var i1 := w - 1 if tem_porta("l") else cx
+	var j0 := 0 if tem_porta("n") else cz
+	var j1 := d - 1 if tem_porta("s") else cz
+	for i in range(i0, i1 + 1):
+		chao[Vector2i(i, cz)] = true
+	for j in range(j0, j1 + 1):
+		chao[Vector2i(cx, j)] = true
+	for i in range(cx - 1, cx + 2):
+		for j in range(cz - 1, cz + 2):
+			if i >= 0 and i < w and j >= 0 and j < d:
+				chao[Vector2i(i, j)] = true
+
+
+func _piso(abismo: bool) -> void:
+	for c: Vector2i in chao:
+		var variante: int = 1 + (c.x * 7 + c.y * 3 + int(def["id"])) % 3
+		var malha := _malha("borda_%d" % variante if abismo else "chao_%d" % variante)
+		var mi := _por(malha, centro_celula(c.x, c.y) + Vector3(0, -1.0 if abismo else 0.0, 0), 90.0 * ((c.x + c.y * 2) % 4))
+		mi.name = "Piso"
+	if not abismo:
+		var rocha := Color("#26272d")
+		_bloco(Vector3(0, -0.65, d + 0.25), Vector3(w * 2 + 0.8, 1.3, 0.5), rocha)
+		_bloco(Vector3(w + 0.25, -0.65, 0), Vector3(0.5, 1.3, d * 2 + 0.8), rocha)
+		_bloco(Vector3(0, -1.35, 0), Vector3(w * 2 + 0.8, 0.1, d * 2 + 0.8), rocha)
+
+
+func _paredes(abismo: bool) -> void:
+	var selada := ""
+	if def["tipo"] == "escada":
+		selada = "n" if not tem_porta("n") else "o"
+	for i in w:
+		var x := centro_celula(i, 0).x
+		# Norte (alta)
+		if i == cx and tem_porta("n"):
+			_por(_malha("arco"), Vector3(x, 0, -d - 0.25), 0.0)
+		elif i == cx and selada == "n":
+			_por(ModelosVoxel.obter("porta_selada"), Vector3(x, 0, -d - 0.25), 0.0)
+		else:
+			_por(_malha("parede_%d" % (1 + i % 3)), Vector3(x, 0, -d - 0.15), 0.0)
+		# Sul (mureta)
+		if not (i == cx and tem_porta("s")):
+			_por(_malha("mureta_%d" % (1 + i % 3)), Vector3(x, 0, d + 0.15), 180.0)
+	for j in d:
+		var z := centro_celula(0, j).z
+		if j == cz and tem_porta("o"):
+			_por(_malha("arco"), Vector3(-w - 0.25, 0, z), 90.0)
+		elif j == cz and selada == "o":
+			_por(ModelosVoxel.obter("porta_selada"), Vector3(-w - 0.25, 0, z), 90.0)
+		else:
+			_por(_malha("parede_%d" % (1 + (j + 1) % 3)), Vector3(-w - 0.15, 0, z), 90.0)
+		if not (j == cz and tem_porta("l")):
+			_por(_malha("mureta_%d" % (1 + (j + 2) % 3)), Vector3(w + 0.15, 0, z), -90.0)
+	_por(ModelosVoxel.obter("pilar"), Vector3(-w - 0.2, 0, -d - 0.2), 0.0)
+	_por(ModelosVoxel.obter("pilar"), Vector3(w + 0.2, 0, -d - 0.2), 0.0)
+	if abismo:
+		# Paredes apoiadas em rocha que desce para o escuro
+		_bloco(Vector3(0, -4.0, -d - 0.3), Vector3(w * 2 + 1.0, 8.0, 0.6), Color("#1e1f24"))
+		_bloco(Vector3(-w - 0.3, -4.0, 0), Vector3(0.6, 8.0, d * 2 + 1.0), Color("#1e1f24"))
+		_bloco(Vector3(0, -4.0, d + 0.25), Vector3(w * 2 + 1.0, 8.0, 0.5), Color("#1e1f24"))
+		_bloco(Vector3(w + 0.25, -4.0, 0), Vector3(0.5, 8.0, d * 2 + 1.0), Color("#1e1f24"))
+	if selada != "":
+		var luz := OmniLight3D.new()
+		luz.light_color = Color("#59e1ff")
+		luz.light_energy = 1.5
+		luz.omni_range = 4.0
+		luz.position = pos_porta(selada) - _normal_porta(selada) * 0.8 + Vector3(0, 1.3, 0)
+		add_child(luz)
+
+	# Tochas nas paredes altas
+	var opcoes: Array = []
+	for i in w:
+		if i != cx:
+			opcoes.append(["n", i])
+	for j in d:
+		if j != cz:
+			opcoes.append(["o", j])
+	_embaralhar(opcoes)
+	for k in mini(opcoes.size(), 2 + w / 3):
+		var o: Array = opcoes[k]
+		if o[0] == "n":
+			_tocha(Vector3(centro_celula(o[1], 0).x, 1.6, -d + 0.18), 0.0)
+		else:
+			_tocha(Vector3(-w + 0.18, 1.6, centro_celula(0, o[1]).z), 90.0)
+
+
+# --- Decoração por tipo -------------------------------------------------------
+
+## Células livres para props: fora da cruz de passagem entre as portas.
+func _livres() -> Array:
+	var lista: Array = []
+	for c: Vector2i in chao:
+		if c.x != cx and c.y != cz and not _ocupadas.has(c):
+			lista.append(c)
+	_embaralhar(lista)
+	return lista
+
+
+func _entrada() -> void:
+	var ponto := centro_celula(cx, cz) + Vector3(0.9, 0, -0.9)
+	_por(ModelosVoxel.obter("corda"), ponto, 0.0)
+	obstaculos.append([Vector2(ponto.x, ponto.z), 0.3])
+	var feixe := SpotLight3D.new()
+	feixe.position = ponto + Vector3(0, 9, 0)
+	feixe.rotation_degrees = Vector3(-90, 0, 0)
+	feixe.spot_angle = 14.0
+	feixe.spot_range = 14.0
+	feixe.light_color = Color("#a9cfff")
+	feixe.light_energy = 8.0
+	feixe.light_volumetric_fog_energy = 2.5
+	feixe.shadow_enabled = true
+	add_child(feixe)
+	var livres := _livres()
+	if not livres.is_empty():
+		_fogueira(centro_celula(livres[0].x, livres[0].y))
+	for k in range(1, mini(livres.size(), 4)):
+		_prop(["caixote", "ossos", "caixote"][k % 3], livres[k], 0.45)
+
+
+func _salao() -> void:
+	for c in [Vector2i(1, 1), Vector2i(w - 2, 1), Vector2i(1, d - 2), Vector2i(w - 2, d - 2)]:
+		if chao.has(c) and c.x != cx and c.y != cz and not _ocupadas.has(c):
+			_ocupadas[c] = true
+			var p := centro_celula(c.x, c.y)
+			_por(ModelosVoxel.obter("pilar"), p, 0.0)
+			obstaculos.append([Vector2(p.x, p.z), 0.5])
+	_fogueira(centro_celula(cx, cz))
+	var livres := _livres()
+	for k in mini(livres.size(), 3):
+		_prop(["velas", "ossos", "caixote"][k % 3], livres[k], 0.35)
+
+
+func _cripta() -> void:
+	var livres := _livres()
+	for k in livres.size():
+		var c: Vector2i = livres[k]
+		var p := centro_celula(c.x, c.y)
+		if k % 4 == 3:
+			_prop("velas", c, 0.2)
+			continue
+		_ocupadas[c] = true
+		_por(ModelosVoxel.obter("sarcofago_aberto" if _rng.randf() < 0.35 else "sarcofago"), p, 0.0)
+		obstaculos.append([Vector2(p.x, p.z - 0.5), 0.55])
+		obstaculos.append([Vector2(p.x, p.z + 0.5), 0.55])
+		var vela := _por(ModelosVoxel.obter("velas"), p + Vector3(0.75, 0, 0.8), 0.0)
+		vela.name = "Velas"
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ffcf8a")
+	luz.light_energy = 1.2
+	luz.omni_range = 6.0
+	luz.position = centro_celula(cx, cz) + Vector3(0, 1.5, 0)
+	add_child(luz)
+
+
+func _lago(pocas: Array[Rect2i]) -> void:
+	for r in pocas:
+		var centro := (centro_celula(r.position.x, r.position.y) + centro_celula(r.end.x - 1, r.end.y - 1)) * 0.5
+		var tam := Vector2(r.size.x * 2.0, r.size.y * 2.0)
+		var chave := "tanque_%d_%d_%d" % [r.size.x, r.size.y, def["id"] % 3]
+		if not _malhas.has(chave):
+			_malhas[chave] = ModelosVoxel.tanque(r.size.x * 20, r.size.y * 20, 90 + def["id"] % 3)
+		_por(_malhas[chave], centro + Vector3(0, -1.0, 0), 0.0)
+		var agua := _agua(tam - Vector2(0.4, 0.4))
+		agua.position = centro + Vector3(0, 0.1, 0)
+		add_child(agua)
+		var luz := OmniLight3D.new()
+		luz.light_color = Color("#8fe3ff")
+		luz.light_energy = 1.0
+		luz.omni_range = maxf(tam.x, tam.y)
+		luz.position = centro + Vector3(0, -0.4, 0)
+		add_child(luz)
+	_prop("ossos", Vector2i(cx, cz), 0.0)
+
+
+func _cristais() -> void:
+	var livres := _livres()
+	for k in livres.size():
+		if _rng.randf() < 0.75:
+			_prop("cristais_gelo", livres[k], 0.55)
+			if k % 2 == 0:
+				var luz := OmniLight3D.new()
+				luz.light_color = Color("#8fe3ff")
+				luz.light_energy = 0.9
+				luz.omni_range = 3.0
+				luz.position = centro_celula(livres[k].x, livres[k].y) + Vector3(0, 0.8, 0)
+				add_child(luz)
+
+
+func _abismo() -> void:
+	var fundo := MeshInstance3D.new()
+	var plano := PlaneMesh.new()
+	plano.size = Vector2(w * 2 + 20, d * 2 + 20)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#120608")
+	mat.emission_enabled = true
+	mat.emission = Color("#3a0a08")
+	mat.emission_energy_multiplier = 0.6
+	plano.material = mat
+	fundo.mesh = plano
+	fundo.position = Vector3(0, -14, 0)
+	add_child(fundo)
+	var brilho := OmniLight3D.new()
+	brilho.light_color = Color("#ff4a2a")
+	brilho.light_energy = 4.0
+	brilho.omni_range = 22.0
+	brilho.position = Vector3(0, -7, 0)
+	add_child(brilho)
+	_luzes_fogo.append(brilho)
+	var brasas := CPUParticles3D.new()
+	brasas.amount = 80
+	brasas.lifetime = 7.0
+	brasas.preprocess = 7.0
+	brasas.position = Vector3(0, -8, 0)
+	brasas.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	brasas.emission_box_extents = Vector3(w, 1, d)
+	brasas.direction = Vector3.UP
+	brasas.spread = 10.0
+	brasas.initial_velocity_min = 1.0
+	brasas.initial_velocity_max = 2.0
+	brasas.gravity = Vector3.ZERO
+	brasas.mesh = _cubo_brilhante(Color("#ff7a3a"), 0.04, 5.0)
+	add_child(brasas)
+
+
+func _acampamento() -> void:
+	var fogo := centro_celula(cx, cz) + Vector3(-0.9, 0, -0.9)
+	_fogueira(fogo)
+	var merc := ModelosVoxel.rig("mercador")
+	merc.position = fogo + Vector3(-1.2, 0.2, -0.6)
+	add_child(merc)
+	merc.look_at(fogo + Vector3(0, 0.2, 0), Vector3.UP, true)
+	obstaculos.append([Vector2(merc.position.x, merc.position.z), 0.5])
+	var livres := _livres()
+	var props := ["caixote", "bau", "saco_moedas", "caixote"]
+	for k in mini(livres.size(), props.size()):
+		_prop(props[k], livres[k], 0.45)
+
+
+func _escada() -> void:
+	var livres := _livres()
+	for k in mini(livres.size(), 3):
+		_prop(["velas", "ossos", "velas"][k], livres[k], 0.2)
+
+
+## Corpos de exploradores que morreram nesta sala (eles ficam).
+func _corpos() -> void:
+	for c in def["corpos"]:
+		# formato antigo: só a posição
+		var info: Dictionary = c if c is Dictionary else {"pos": c, "itens": []}
+		var p: Vector3 = info["pos"]
+		var corpo := _por(ModelosVoxel.obter("explorador_caido"), p + Vector3(0, 0.55, 0), 0.0)
+		corpo.rotation_degrees = Vector3(-90, _rng.randf_range(0, 360), 0)
+		if not (info["itens"] as Array).is_empty():
+			var melhor := 0
+			for it: Dictionary in info["itens"]:
+				melhor = maxi(melhor, it["raridade"])
+			var luz := OmniLight3D.new()
+			luz.light_color = Itens.cor_raridade(melhor)
+			luz.light_energy = 1.5
+			luz.omni_range = 2.5
+			luz.position = p + Vector3(0, 0.6, 0)
+			add_child(luz)
+			corpos_com_bolsa.append({"def": info, "no": luz, "pos": p})
+
+
+## Itens no chão (girando sobre um brilho da cor da raridade) e baús.
+func _itens() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([def["semente"], "itens"])
+	var livres: Array = []
+	for c: Vector2i in chao:
+		if c.x != cx and c.y != cz and not _ocupadas.has(c):
+			livres.append(c)
+	var tirar_livre := func() -> Vector3:
+		while not livres.is_empty():
+			var c: Vector2i = livres.pop_at(rng.randi() % livres.size())
+			var p := centro_celula(c.x, c.y)
+			if pode_andar(p, 0.45) and _longe_das_chegadas(p, 1.6):
+				_ocupadas[c] = true
+				return p
+		return centro_celula(cx, cz) + Vector3(1.0, 0, 1.0)
+	for i in def["baus"].size():
+		var b: Dictionary = def["baus"][i]
+		var p: Vector3 = tirar_livre.call()
+		var no := _por(ModelosVoxel.obter("bau"), p, rng.randf_range(-30, 30))
+		obstaculos.append([Vector2(p.x, p.z), 0.45])
+		var luz: OmniLight3D = null
+		if not b["aberto"]:
+			luz = OmniLight3D.new()
+			luz.light_color = Color("#ffc65a")
+			luz.light_energy = 1.4
+			luz.omni_range = 2.2
+			luz.position = p + Vector3(0, 0.9, 0)
+			add_child(luz)
+		baus.append({"def": b, "indice": i, "no": no, "luz": luz, "pos": p})
+	for item: Dictionary in def["itens"]:
+		if not item.has("pos"):
+			item["pos"] = tirar_livre.call()
+		_mostrar_item(item)
+
+
+func _mostrar_item(item: Dictionary) -> void:
+	var pos: Vector3 = item["pos"]
+	var r: int = item["raridade"]
+	var cor := Itens.cor_raridade(r)
+	if Itens.categoria(item) == "essencia":
+		cor = Bolsa.ELEMENTOS[item["stats"].keys()[0]]["cor"]
+	var no := Node3D.new()
+	no.position = pos
+	add_child(no)
+	var malha := MeshInstance3D.new()
+	malha.mesh = ModelosItens.malha(item)
+	malha.scale = Vector3.ONE * ModelosItens.escala_chao(item)
+	malha.name = "Malha"
+	no.add_child(malha)
+	var luz := OmniLight3D.new()
+	luz.light_color = Itens.cor_raridade(r).lerp(cor, 0.5)
+	luz.light_energy = 1.2 + r * 0.6
+	luz.omni_range = 2.4 + r * 0.3
+	luz.position = Vector3(0, 0.6, 0)
+	no.add_child(luz)
+	var brilho := CPUParticles3D.new()
+	brilho.amount = 10 + r * 6
+	brilho.lifetime = 1.6
+	brilho.emission_shape = CPUParticles3D.EMISSION_SHAPE_RING
+	brilho.emission_ring_axis = Vector3.UP
+	brilho.emission_ring_radius = 0.35
+	brilho.emission_ring_inner_radius = 0.25
+	brilho.emission_ring_height = 0.0
+	brilho.direction = Vector3.UP
+	brilho.spread = 5.0
+	brilho.gravity = Vector3.ZERO
+	brilho.initial_velocity_min = 0.3
+	brilho.initial_velocity_max = 0.6 + r * 0.3
+	var cubo := BoxMesh.new()
+	cubo.size = Vector3.ONE * 0.04
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Itens.cor_raridade(r) * (1.0 + r * 0.6)
+	cubo.material = mat
+	brilho.mesh = cubo
+	brilho.position = Vector3(0, 0.1, 0)
+	no.add_child(brilho)
+	# Épico e lendário: feixe de luz subindo do chão.
+	if r >= 3:
+		var feixe := MeshInstance3D.new()
+		var cil := CylinderMesh.new()
+		cil.top_radius = 0.05 + 0.05 * (r - 3)
+		cil.bottom_radius = 0.18 + 0.08 * (r - 3)
+		cil.height = 5.0
+		cil.radial_segments = 12
+		cil.cap_top = false
+		cil.cap_bottom = false
+		var fm := StandardMaterial3D.new()
+		fm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		fm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		fm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		fm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var c := Itens.cor_raridade(r)
+		fm.albedo_color = Color(c.r * 1.6, c.g * 1.6, c.b * 1.6, 0.35)
+		cil.material = fm
+		feixe.mesh = cil
+		feixe.position = Vector3(0, 2.5, 0)
+		feixe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		feixe.name = "Feixe"
+		no.add_child(feixe)
+	itens_chao.append({"item": item, "no": no, "pos": pos})
+
+
+func pegar_item(entrada: Dictionary) -> void:
+	def["itens"].erase(entrada["item"])
+	entrada["item"].erase("pos")
+	itens_chao.erase(entrada)
+	(entrada["no"] as Node3D).queue_free()
+
+
+## Larga um item no chão (perto de `perto`, num lugar livre).
+func largar_item(item: Dictionary, perto: Vector3, raio := 0.8) -> void:
+	var pos := perto
+	for tentativa in 12:
+		var a := randf() * TAU
+		var p := perto + Vector3(cos(a), 0, sin(a)) * raio * (0.6 + randf() * 0.6)
+		if pode_andar(p, 0.3):
+			pos = p
+			break
+	item["pos"] = Vector3(pos.x, 0, pos.z)
+	def["itens"].append(item)
+	_mostrar_item(item)
+
+
+func abrir_bau(bau: Dictionary) -> Array[Dictionary]:
+	bau["def"]["aberto"] = true
+	baus.erase(bau)
+	if bau["luz"]:
+		(bau["luz"] as Node3D).queue_free()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash([def["semente"], "bau", bau["indice"]])
+	var lista: Array[Dictionary] = []
+	for i in 1 + (1 if rng.randf() < 0.45 else 0) + (1 if bau["def"]["bonus"] >= 2 else 0):
+		lista.append(Itens.gerar(rng, def.get("andar", 1), bau["def"]["bonus"]))
+	return lista
+
+
+func esvaziar_corpo(corpo: Dictionary) -> Array:
+	var itens: Array = (corpo["def"]["itens"] as Array).duplicate()
+	corpo["def"]["itens"] = []
+	corpos_com_bolsa.erase(corpo)
+	(corpo["no"] as Node3D).queue_free()
+	return itens
+
+
+func _criar_inimigos() -> void:
+	var candidatas: Array = chao.keys()
+	_embaralhar(candidatas)
+	var k := 0
+	for indice in def["inimigos"].size():
+		if indice in def["mortos"]:
+			continue
+		var nome: String = def["inimigos"][indice]
+		var rig := ModelosVoxel.rig(nome)
+		var flutua := rig.locomocao == RigVoxel.Locomocao.FLUTUANTE
+		var pos := centro_celula(cx, cz)
+		for tentativa in candidatas.size():
+			var c: Vector2i = candidatas[(k + tentativa) % candidatas.size()]
+			var p := centro_celula(c.x, c.y) + Vector3(_rng.randf_range(-0.5, 0.5), 0, _rng.randf_range(-0.5, 0.5))
+			if pode_andar(p, 0.4, flutua) and _longe_das_chegadas(p, 3.2 if tentativa < candidatas.size() / 2 else 2.0):
+				pos = p
+				k += tentativa + 1
+				break
+		if nome == "golem_meteorito" and def["tipo"] == "escada":
+			var lado := "n" if not tem_porta("n") else "o"
+			pos = pos_porta(lado) - _normal_porta(lado) * 2.2
+		rig.position = pos + Vector3(0, 0.2, 0)
+		rig.rotation.y = _rng.randf_range(0, TAU)
+		add_child(rig)
+		var grupo: String = CriaturasVoxel.INFO[nome]["grupo"]
+		inimigos.append({
+			"rig": rig, "indice": indice, "nome": nome,
+			"hp": roundi((6 if grupo == "Golens" else (4 if nome == "olho_abismo" else 3)) * (1.0 + 0.45 * (def.get("andar", 1) - 1))),
+			"recarga": _rng.randf_range(0.5, 1.5),
+		})
+
+
+# --- Ajudantes ----------------------------------------------------------------
+
+## Inimigos não nascem em cima de quem chega (portas e centro).
+func _longe_das_chegadas(p: Vector3, minimo: float) -> bool:
+	if p.distance_to(centro_celula(cx, cz)) < minimo:
+		return false
+	for dir: String in DIRS:
+		if tem_porta(dir) and p.distance_to(pos_entrada(dir)) < minimo:
+			return false
+	return true
+
+
+func _prop(nome: String, c: Vector2i, raio: float) -> void:
+	_ocupadas[c] = true
+	var p := centro_celula(c.x, c.y) + Vector3(_rng.randf_range(-0.4, 0.4), 0.2, _rng.randf_range(-0.4, 0.4))
+	_por(ModelosVoxel.obter(nome), p, _rng.randf_range(0, 360))
+	if raio > 0.0:
+		obstaculos.append([Vector2(p.x, p.z), raio])
+
+
+func _fogueira(p: Vector3) -> void:
+	_ocupadas[_celula(p.x, p.z)] = true
+	_por(ModelosVoxel.obter("fogueira"), p + Vector3(0, 0.2, 0), 0.0)
+	_chamas.append(_por(ModelosVoxel.obter("chama"), p + Vector3(0, 0.3, 0), 0.0))
+	obstaculos.append([Vector2(p.x, p.z), 0.65])
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ff9a45")
+	luz.light_energy = 3.0
+	luz.omni_range = 8.0
+	luz.shadow_enabled = true
+	luz.position = p + Vector3(0, 0.9, 0)
+	add_child(luz)
+	_luzes_fogo.append(luz)
+	var faisca := CPUParticles3D.new()
+	faisca.position = p + Vector3(0, 0.7, 0)
+	faisca.amount = 20
+	faisca.lifetime = 1.8
+	faisca.mesh = _cubo_brilhante(Color("#ffa040"), 0.035, 5.0)
+	faisca.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	faisca.emission_sphere_radius = 0.25
+	faisca.direction = Vector3.UP
+	faisca.spread = 20.0
+	faisca.initial_velocity_min = 0.5
+	faisca.initial_velocity_max = 1.2
+	faisca.gravity = Vector3(0, 0.3, 0)
+	add_child(faisca)
+
+
+func _tocha(p: Vector3, rot_y: float) -> void:
+	_por(ModelosVoxel.obter("tocha"), p, rot_y)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ff9a45")
+	luz.light_energy = 1.4
+	luz.omni_range = 4.5
+	luz.position = p + Vector3(0, 0.5, 0) + Vector3(0, 0, 0.25).rotated(Vector3.UP, deg_to_rad(rot_y))
+	add_child(luz)
+	_luzes_fogo.append(luz)
+
+
+func _por(malha: Mesh, pos: Vector3, rot_y: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = malha
+	mi.position = pos
+	mi.rotation_degrees.y = rot_y
+	add_child(mi)
+	return mi
+
+
+func _bloco(pos: Vector3, tamanho: Vector3, cor: Color) -> void:
+	var caixa := BoxMesh.new()
+	caixa.size = tamanho
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = cor
+	mat.roughness = 1.0
+	caixa.material = mat
+	var mi := MeshInstance3D.new()
+	mi.mesh = caixa
+	mi.position = pos
+	add_child(mi)
+
+
+func _embaralhar(lista: Array) -> void:
+	for i in range(lista.size() - 1, 0, -1):
+		var j := _rng.randi_range(0, i)
+		var tmp = lista[i]
+		lista[i] = lista[j]
+		lista[j] = tmp
+
+
+func _cubo_brilhante(cor: Color, tamanho: float, energia: float) -> BoxMesh:
+	var m := BoxMesh.new()
+	m.size = Vector3.ONE * tamanho
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = cor
+	mat.emission_enabled = true
+	mat.emission = cor
+	mat.emission_energy_multiplier = energia
+	m.material = mat
+	return m
+
+
+## Malhas compartilhadas entre salas (geradas uma vez só).
+static func _malha(chave: String) -> ArrayMesh:
+	if not _malhas.has(chave):
+		var partes := chave.split("_")
+		var n := partes[-1].to_int() if partes.size() > 1 else 1
+		match partes[0]:
+			"chao": _malhas[chave] = ModelosVoxel.chao_pedra(n)
+			"borda": _malhas[chave] = ModelosVoxel.chao_borda(n)
+			"parede": _malhas[chave] = ModelosVoxel.parede_pedra(n)
+			"mureta": _malhas[chave] = ModelosVoxel.parede_baixa(n)
+			_: _malhas[chave] = ModelosVoxel.obter(chave)
+	return _malhas[chave]
+
+
+static func _agua(tamanho: Vector2) -> MeshInstance3D:
+	if _material_agua == null:
+		var normal_a := NoiseTexture2D.new()
+		normal_a.seamless = true
+		normal_a.as_normal_map = true
+		normal_a.bump_strength = 6.0
+		normal_a.noise = FastNoiseLite.new()
+		(normal_a.noise as FastNoiseLite).frequency = 0.012
+		var normal_b := normal_a.duplicate() as NoiseTexture2D
+		normal_b.noise = FastNoiseLite.new()
+		(normal_b.noise as FastNoiseLite).seed = 7
+		(normal_b.noise as FastNoiseLite).frequency = 0.02
+		var ruido := NoiseTexture2D.new()
+		ruido.seamless = true
+		ruido.noise = FastNoiseLite.new()
+		(ruido.noise as FastNoiseLite).frequency = 0.03
+		_material_agua = ShaderMaterial.new()
+		_material_agua.shader = load("res://assets/shaders/agua.gdshader")
+		_material_agua.set_shader_parameter("normal_a", normal_a)
+		_material_agua.set_shader_parameter("normal_b", normal_b)
+		_material_agua.set_shader_parameter("ruido_espuma", ruido)
+	var plano := PlaneMesh.new()
+	plano.size = tamanho
+	plano.subdivide_width = int(tamanho.x * 12)
+	plano.subdivide_depth = int(tamanho.y * 12)
+	plano.material = _material_agua
+	var mi := MeshInstance3D.new()
+	mi.mesh = plano
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _process(delta: float) -> void:
+	_t += delta
+	for i in _luzes_fogo.size():
+		var luz := _luzes_fogo[i]
+		if not luz.has_meta("base"):
+			luz.set_meta("base", luz.light_energy)
+		var n := sin(_t * (11.0 + i * 2.3) + i) * 0.5 + sin(_t * 7.3 + i * 1.7) * 0.3
+		luz.light_energy = luz.get_meta("base") * (1.0 + n * 0.15)
+	for i in itens_chao.size():
+		var no: Node3D = itens_chao[i]["no"]
+		var malha: Node3D = no.get_node("Malha")
+		malha.position.y = 0.3 + sin(_t * 2.2 + i) * 0.08
+		malha.rotation.y = _t * 1.4
+	for c in _chamas:
+		var n := sin(_t * 13.0) * 0.5 + sin(_t * 23.0) * 0.2
+		c.scale = Vector3(1.0 + n * 0.04, 1.0 + n * 0.1, 1.0 + n * 0.04)

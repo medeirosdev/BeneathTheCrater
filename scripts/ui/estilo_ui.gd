@@ -11,12 +11,14 @@ const GELO := Color("#8fe3ff")
 
 const CONTROLES := [
 	["WASD", "andar"],
-	["Espaço", "golpe de bolsa"],
+	["Clique esquerdo", "combo de bolsa: lado, revés, giro"],
+	["Segurar o clique", "carrega o golpe forte"],
+	["Clique direito", "arremessa a bolsa (explode com todos os itens)"],
+	["Espaço", "pulo · clique no ar = mergulho com a bolsa"],
+	["Shift", "deslize (esquiva)"],
 	["E", "pegar item · abrir baú · revirar corpo · romper o selo"],
-	["Tab / I", "bolsa e equipamento (W/S escolher, X largar)"],
+	["Tab / I", "bolsa e equipamento (X largar, Q bolso)"],
 	["Esc", "pausa"],
-	["N", "nova seed (novo andar 1)"],
-	["F2 / F3", "bestiário / vitrine"],
 ]
 
 ## Seed escolhida no menu para a próxima expedição (0 = aleatória).
@@ -101,6 +103,6 @@ static func painel_controles() -> PanelContainer:
 	for c: Array in CONTROLES:
 		grade.add_child(rotulo(c[0], 20, AMBAR))
 		grade.add_child(rotulo(c[1], 20))
-	var dica := rotulo("A bolsa é a sua arma: o que vai dentro dela muda o golpe.\nArmas somam dano; essências dão fogo, gelo, meteoro ou abismo.\nAo morrer, seu corpo e seus itens ficam na sala.", 17, TEXTO_FRACO)
+	var dica := rotulo("A bolsa é a sua arma: o que vai dentro dela muda o golpe.\nArmas somam dano; essências dão fogo, gelo, meteoro ou abismo.\nSem a bolsa, você luta no soco ou com a arma do bolso.\nAo morrer, seu corpo e seus itens ficam na sala.", 17, TEXTO_FRACO)
 	caixa.add_child(dica)
 	return p

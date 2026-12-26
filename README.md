@@ -14,13 +14,19 @@ godot --path .
 ```
 Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com seed** repete um mapa (números ou palavras viram seed).
 
-| Tecla | Ação |
+| Comando | Ação |
 |---|---|
 | WASD | andar |
-| Espaço | golpe de bolsa |
+| Clique esquerdo | combo de bolsa: varrida de lado, revés e giro de 360° |
+| Segurar o clique | carrega o golpe forte (até 3,5× o dano) |
+| Clique direito | arremessa a bolsa, que explode ativando todos os itens |
+| Espaço | pulo (clique no ar = mergulho com a bolsa e onda de choque) |
+| Shift | deslize rápido com esquiva |
 | E | pegar item · abrir baú · revirar corpo · romper o selo |
-| Tab / I | bolsa e equipamento (W/S escolher, X largar) |
+| Tab / I | bolsa e equipamento (X largar, Q pôr a arma no bolso) |
 | Esc | pausa |
+
+O personagem mira no mouse. Depois de arremessar a bolsa, ele luta no soco ou com a **arma do bolso** até pegar a bolsa de volta.
 
 ## Exploração
 Cada andar é gerado por seed e mostrado **uma sala por vez**, com transição nas portas. Ele tem de 8 a 12 salas em grade, com laços, uma entrada, um acampamento com o mercador e a **câmara do selo**, onde um golem guardião protege a descida.

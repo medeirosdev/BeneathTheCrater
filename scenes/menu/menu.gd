@@ -249,8 +249,8 @@ func _criar_ui() -> void:
 	_controles.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	_controles.offset_left = -820
 	_controles.offset_right = -80
-	_controles.offset_top = -230
-	_controles.offset_bottom = 230
+	_controles.offset_top = -300
+	_controles.offset_bottom = 300
 	_controles.visible = false
 	raiz.add_child(_controles)
 

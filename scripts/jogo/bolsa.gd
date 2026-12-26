@@ -24,8 +24,9 @@ const COMBOS := {
 
 ## Armas e essências dentro da bolsa.
 var itens: Array[Dictionary] = []
-## Equipamento: "bolsa", "capacete", "amuleto" (Dictionary vazio = nada).
-var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}}
+## Equipamento: "bolsa", "capacete", "amuleto" e "bolso" (uma arma de reserva
+## para quando a bolsa é arremessada). Dictionary vazio = nada.
+var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": {}}
 
 
 func capacidade() -> int:
@@ -73,18 +74,38 @@ func esvaziar() -> Array[Dictionary]:
 		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0):
 			tudo.append(it)
 	itens.clear()
-	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}}
+	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": {}}
 	return tudo
 
 
-## Soma de um stat em tudo que conta (bolsa + equipamento).
+## Põe uma arma da bolsa no bolso; a que estava no bolso volta para a bolsa.
+func por_no_bolso(item: Dictionary) -> void:
+	if not itens.has(item) or Itens.categoria(item) != "arma":
+		return
+	itens.erase(item)
+	var antiga: Dictionary = equipado["bolso"]
+	equipado["bolso"] = item
+	if not antiga.is_empty():
+		itens.append(antiga)
+
+
+func tirar_do_bolso() -> bool:
+	if equipado["bolso"].is_empty() or cheia():
+		return false
+	itens.append(equipado["bolso"])
+	equipado["bolso"] = {}
+	return true
+
+
+## Soma de um stat em tudo que conta (bolsa + equipamento; o bolso não conta,
+## ele só vale quando a bolsa foi arremessada).
 func stat(nome: String) -> float:
 	var total := 0.0
 	for it in itens:
 		total += it["stats"].get(nome, 0.0)
 	for slot: String in equipado:
 		var it: Dictionary = equipado[slot]
-		if not it.is_empty():
+		if slot != "bolso" and not it.is_empty():
 			total += it["stats"].get(nome, 0.0)
 	return total
 
@@ -138,7 +159,7 @@ func dano() -> int:
 	for i in danos.size():
 		total += danos[i] if i == 0 else danos[i] * 0.35
 	for slot: String in equipado:
-		if not equipado[slot].is_empty():
+		if slot != "bolso" and not equipado[slot].is_empty():
 			total += equipado[slot]["stats"].get("dano", 0.0)
 	if tem_combo("fogo", "gelo"):
 		total += 1.0

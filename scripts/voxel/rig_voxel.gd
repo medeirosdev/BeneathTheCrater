@@ -11,7 +11,11 @@ extends Node3D
 ## Uso: rig.tocar(RigVoxel.Estado.ATACAR)
 
 enum Locomocao { BIPEDE, ARANHA, FLUTUANTE }
-enum Estado { PARADO, ANDAR, ATACAR, MAGIA, DANO, MORRER }
+enum Estado {
+	PARADO, ANDAR, ATACAR, MAGIA, DANO, MORRER,
+	# golpes de bolsa do explorador
+	GOLPE_LADO, GOLPE_REVES, GIRO, MERGULHO, FORTE, ARREMESSO, SOCO, CORTE, DESLIZE,
+}
 ## Como a criatura se despedaça ao morrer.
 enum Morte { DESMONTAR, EXPLODIR, DESMORONAR, DESINTEGRAR }
 
@@ -19,6 +23,15 @@ const DURACAO := {
 	Estado.ATACAR: 0.75,
 	Estado.MAGIA: 1.3,
 	Estado.DANO: 0.4,
+	Estado.GOLPE_LADO: 0.42,
+	Estado.GOLPE_REVES: 0.42,
+	Estado.GIRO: 0.6,
+	Estado.MERGULHO: 0.6,
+	Estado.FORTE: 0.55,
+	Estado.ARREMESSO: 0.45,
+	Estado.SOCO: 0.26,
+	Estado.CORTE: 0.34,
+	Estado.DESLIZE: 0.3,
 }
 ## Tempo de "aviso" (tremor e clarão) antes de quebrar, por estilo de morte.
 const PRE_MORTE := {Morte.DESMONTAR: 0.25, Morte.EXPLODIR: 0.4, Morte.DESMORONAR: 0.75, Morte.DESINTEGRAR: 0.5}
@@ -39,6 +52,14 @@ signal acao_terminou(estado: Estado)
 
 var andando := false
 var morto := false
+## Carga do golpe forte (0 = não está carregando; 1 = carga máxima).
+var carga := 0.0
+## No ar (pulo): encolhe as pernas.
+var no_ar := false
+## Falso enquanto a bolsa foi arremessada (esconde a parte "bolsa").
+var bolsa_na_mao := true
+## Lado do soco (alterna a cada SOCO).
+var _lado_soco := 1.0
 
 var _t := 0.0
 var _acao := -1
@@ -83,6 +104,8 @@ func tocar(estado: Estado) -> void:
 		_:
 			_acao = estado
 			_p = 0.0
+			if estado == Estado.SOCO:
+				_lado_soco = -_lado_soco
 			if estado == Estado.MAGIA:
 				_emitir_magia()
 
@@ -177,10 +200,28 @@ func _process(delta: float) -> void:
 		Locomocao.ARANHA: _aranha()
 		Locomocao.FLUTUANTE: _flutuante()
 	_extras()
+	if no_ar:
+		_rot("perna_e", Vector3.RIGHT, -0.9)
+		_rot("perna_d", Vector3.RIGHT, -0.5)
+		_rot("braco_e", Vector3.BACK, 0.5)
+		_rot("braco_d", Vector3.BACK, -0.5)
+	if carga > 0.0 and _acao == -1:
+		_carregando()
 	match _acao:
 		Estado.ATACAR: _atacar(_p)
 		Estado.MAGIA: _magia(_p)
 		Estado.DANO: _dano(_p)
+		Estado.GOLPE_LADO: _varrida(_p, 1.0)
+		Estado.GOLPE_REVES: _varrida(_p, -1.0)
+		Estado.GIRO: _giro(_p)
+		Estado.MERGULHO: _mergulho(_p)
+		Estado.FORTE: _forte(_p)
+		Estado.ARREMESSO: _arremesso(_p)
+		Estado.SOCO: _soco(_p)
+		Estado.CORTE: _corte(_p)
+		Estado.DESLIZE: _deslize(_p)
+	if _partes.has("bolsa"):
+		_partes["bolsa"].visible = bolsa_na_mao
 	_aplicar_flash((1.0 - _p) * 0.8 if _acao == Estado.DANO else 0.0)
 
 
@@ -301,6 +342,168 @@ func _golpe_bolsa(p: float) -> void:
 	_rot("cabeca", Vector3.RIGHT, corpo * 0.4)
 	_raiz.position.z += maxf(0.0, corpo) * 0.35
 	_raiz.position.y -= maxf(0.0, corpo) * 0.12
+
+
+# --- Golpes de bolsa -------------------------------------------------------------
+# A bolsa pende do ombro (pivô na alça). Inclinar em X levanta a bolsa para
+# trás/cima; girar em Y a leva em volta do corpo (PI = na frente).
+
+## Bolsa esticada na horizontal (inclina) e girando em volta do corpo.
+func _bolsa_orbita(inclina: float, volta: float) -> void:
+	if not _partes.has("bolsa"):
+		return
+	_partes["bolsa"].rotate_object_local(Vector3.UP, volta)
+	_partes["bolsa"].rotate_object_local(Vector3.RIGHT, inclina)
+
+
+## Varrida de lado: lado = 1 da direita para a esquerda, -1 o revés.
+func _varrida(p: float, lado: float) -> void:
+	var volta: float
+	var inclina: float
+	var torcao: float
+	if p < 0.25:  # prepara: bolsa vai para o lado, tronco torce para trás
+		var k := ease(p / 0.25, 0.5)
+		volta = lerpf(0.0, PI * 0.5, k)
+		inclina = lerpf(0.0, 1.25, k)
+		torcao = lerpf(0.0, 0.7, k)
+	elif p < 0.55:  # varre pela frente
+		var k := ease((p - 0.25) / 0.3, 1.8)
+		volta = lerpf(PI * 0.5, PI * 1.55, k)
+		inclina = 1.25
+		torcao = lerpf(0.7, -0.8, k)
+	else:  # recolhe
+		var k := ease((p - 0.55) / 0.45, 0.5)
+		volta = lerpf(PI * 1.55, TAU, k)
+		inclina = lerpf(1.25, 0.0, k)
+		torcao = lerpf(-0.8, 0.0, k)
+	_rot("tronco", Vector3.UP, torcao * lado)
+	_bolsa_orbita(inclina, volta * lado)
+	var braco := sin(clampf(p / 0.8, 0.0, 1.0) * PI)
+	_rot("braco_d", Vector3.RIGHT, -1.4 * braco)
+	_rot("braco_e", Vector3.RIGHT, -1.1 * braco)
+	_rot("braco_d", Vector3.BACK, 0.6 * braco * lado)
+	_raiz.position.z += sin(clampf((p - 0.2) / 0.5, 0.0, 1.0) * PI) * 0.15
+
+
+## Giro de 360°: o corpo roda com a bolsa esticada, acertando tudo em volta.
+func _giro(p: float) -> void:
+	var k := ease(clampf((p - 0.1) / 0.7, 0.0, 1.0), -1.6)
+	_raiz.rotate_y(-k * TAU)
+	var abre := sin(clampf(p / 0.9, 0.0, 1.0) * PI)
+	_bolsa_orbita(1.35 * abre, PI * 0.5 * abre)
+	_rot("braco_d", Vector3.BACK, -1.2 * abre)
+	_rot("braco_e", Vector3.BACK, 1.2 * abre)
+	_raiz.position.y += sin(clampf(p / 0.8, 0.0, 1.0) * PI) * 0.18
+
+
+## Golpe vertical: bolsa por cima da cabeça até o chão.
+## `ini` = inclinação de partida, `t_subida`/`t_desce` = fases.
+func _pancada(p: float, ini: float, t_subida: float, t_desce: float) -> void:
+	var ang: float
+	var corpo: float
+	if p < t_subida:
+		var k := ease(p / t_subida, 0.5)
+		ang = lerpf(ini, 2.3, k)
+		corpo = lerpf(0.0, -0.25, k)
+	elif p < t_subida + t_desce:
+		var k := ease((p - t_subida) / t_desce, 2.2)
+		ang = lerpf(2.3, 3.8, k)
+		corpo = lerpf(-0.25, 0.5, k)
+	elif p < t_subida + t_desce + 0.18:
+		ang = 3.8
+		corpo = 0.5
+	else:
+		var k := ease((p - t_subida - t_desce - 0.18) / maxf(0.01, 1.0 - t_subida - t_desce - 0.18), 0.45)
+		ang = lerpf(3.8, 0.0, k)
+		corpo = lerpf(0.5, 0.0, k)
+	_rot("tronco", Vector3.RIGHT, corpo)
+	_rot("bolsa", Vector3.RIGHT, ang)
+	if _partes.has("bolsa"):
+		var esc: float = escala_partes.get("bolsa", 1.0)
+		var achata := 0.0
+		var t0 := t_subida + t_desce - 0.04
+		if p >= t0 and p < t0 + 0.2:
+			achata = sin((p - t0) / 0.2 * PI)
+		_partes["bolsa"].scale = Vector3(1.0 + 0.3 * achata, 1.0 - 0.25 * achata, 1.0 + 0.2 * achata) * esc
+	var braco := clampf(ang, 0.0, 3.0) / 3.0
+	_rot("braco_d", Vector3.RIGHT, -2.9 * braco)
+	_rot("braco_e", Vector3.RIGHT, -2.9 * braco)
+	_rot("cabeca", Vector3.RIGHT, corpo * 0.4)
+	_raiz.position.z += maxf(0.0, corpo) * 0.3
+
+
+func _mergulho(p: float) -> void:
+	_pancada(p, 0.0, 0.25, 0.2)
+
+
+func _forte(p: float) -> void:
+	_pancada(p, 2.3, 0.02, 0.22)
+	_raiz.position.y -= sin(clampf((p - 0.2) / 0.4, 0.0, 1.0) * PI) * 0.1
+
+
+## Pose de carga: bolsa erguida atrás da cabeça, tremendo cada vez mais.
+func _carregando() -> void:
+	var c := clampf(carga, 0.0, 1.0)
+	var tremor := sin(_t * 70.0) * 0.04 * c
+	_rot("bolsa", Vector3.RIGHT, 2.1 + 0.3 * c + tremor)
+	_rot("tronco", Vector3.RIGHT, -0.25 - 0.1 * c)
+	_rot("braco_d", Vector3.RIGHT, -2.7)
+	_rot("braco_e", Vector3.RIGHT, -2.7)
+	_raiz.position.y -= 0.08 * c
+	_raiz.position.x += tremor * 0.5
+	if _partes.has("bolsa"):
+		var esc: float = escala_partes.get("bolsa", 1.0)
+		_partes["bolsa"].scale = Vector3.ONE * esc * (1.0 + 0.12 * c + absf(tremor))
+
+
+## Arremesso: puxa a bolsa para trás e lança por cima do ombro.
+func _arremesso(p: float) -> void:
+	var ang: float
+	if p < 0.35:
+		ang = lerpf(0.0, -0.9, ease(p / 0.35, 0.5))
+	elif p < 0.5:
+		ang = lerpf(-0.9, 2.6, ease((p - 0.35) / 0.15, 2.0))
+	else:
+		ang = 2.6
+	_rot("bolsa", Vector3.RIGHT, ang)
+	var lanca := sin(clampf((p - 0.3) / 0.6, 0.0, 1.0) * PI)
+	_rot("tronco", Vector3.UP, 0.5 * (1.0 - lanca) - 0.4 * lanca)
+	_rot("tronco", Vector3.RIGHT, 0.35 * lanca)
+	_rot("braco_d", Vector3.RIGHT, lerpf(0.6, -2.4, clampf((p - 0.3) / 0.25, 0.0, 1.0)) * (1.0 - clampf((p - 0.75) / 0.25, 0.0, 1.0)))
+
+
+## Soco (alterna os braços).
+func _soco(p: float) -> void:
+	var k := sin(clampf(p / 0.7, 0.0, 1.0) * PI)
+	var braco := "braco_d" if _lado_soco > 0.0 else "braco_e"
+	_rot(braco, Vector3.RIGHT, -1.6 * k)
+	_rot("tronco", Vector3.UP, -0.45 * k * _lado_soco)
+	_raiz.position.z += 0.12 * k
+
+
+## Corte com a arma do bolso (braço direito, de cima para baixo).
+func _corte(p: float) -> void:
+	var ang: float
+	if p < 0.3:
+		ang = lerpf(0.0, -2.7, ease(p / 0.3, 0.5))
+	elif p < 0.55:
+		ang = lerpf(-2.7, -0.3, ease((p - 0.3) / 0.25, 2.0))
+	else:
+		ang = lerpf(-0.3, 0.0, (p - 0.55) / 0.45)
+	_rot("braco_d", Vector3.RIGHT, ang)
+	_rot("tronco", Vector3.RIGHT, clampf(-ang, 0.0, 1.0) * 0.15)
+	_rot("tronco", Vector3.UP, -0.3 * sin(p * PI))
+
+
+## Deslize: abaixa e inclina para a frente.
+func _deslize(p: float) -> void:
+	var k := sin(clampf(p / 0.85, 0.0, 1.0) * PI)
+	_rot("tronco", Vector3.RIGHT, 0.55 * k)
+	_rot("perna_e", Vector3.RIGHT, -0.9 * k)
+	_rot("perna_d", Vector3.RIGHT, 0.7 * k)
+	_rot("braco_e", Vector3.RIGHT, 0.9 * k)
+	_rot("braco_d", Vector3.RIGHT, 0.9 * k)
+	_raiz.position.y -= 0.22 * k
 
 
 func _magia(p: float) -> void:

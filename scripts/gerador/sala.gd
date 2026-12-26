@@ -26,6 +26,10 @@ var itens_chao: Array[Dictionary] = []
 var corpos_com_bolsa: Array[Dictionary] = []
 ## Baús: {def, indice, no, luz, pos}
 var baus: Array[Dictionary] = []
+## Montes de moedas no chão: {def ({pos, qtd} salvo em def["moedas"]), no}
+var moedas_chao: Array[Dictionary] = []
+## Onde está o mercador (acampamento); Vector3.INF se não houver.
+var mercador_pos := Vector3.INF
 
 var _rng := RandomNumberGenerator.new()
 var _ocupadas: Dictionary = {}
@@ -447,6 +451,7 @@ func _acampamento() -> void:
 	add_child(merc)
 	merc.look_at(fogo + Vector3(0, 0.2, 0), Vector3.UP, true)
 	obstaculos.append([Vector2(merc.position.x, merc.position.z), 0.5])
+	mercador_pos = merc.position
 	var livres := _livres()
 	var props := ["caixote", "bau", "saco_moedas", "caixote"]
 	for k in mini(livres.size(), props.size()):
@@ -514,6 +519,66 @@ func _itens() -> void:
 		if not item.has("pos"):
 			item["pos"] = tirar_livre.call()
 		_mostrar_item(item)
+	if not def.has("moedas"):
+		def["moedas"] = []
+	for m: Dictionary in def["moedas"]:
+		_mostrar_moedas(m)
+
+
+## Larga moedas no chão (perto de `perto`).
+func largar_moedas(qtd: int, perto: Vector3) -> void:
+	if qtd <= 0:
+		return
+	if not def.has("moedas"):
+		def["moedas"] = []
+	var a := randf() * TAU
+	var p := perto + Vector3(cos(a), 0, sin(a)) * randf_range(0.2, 0.6)
+	if not pode_andar(p, 0.2):
+		p = perto
+	var m := {"pos": Vector3(p.x, 0, p.z), "qtd": qtd}
+	def["moedas"].append(m)
+	_mostrar_moedas(m)
+
+
+func _mostrar_moedas(m: Dictionary) -> void:
+	var no := Node3D.new()
+	no.position = m["pos"]
+	add_child(no)
+	var mi := MeshInstance3D.new()
+	mi.mesh = ModelosVoxel.obter("saco_moedas")
+	mi.scale = Vector3.ONE * clampf(0.45 + m["qtd"] * 0.04, 0.45, 1.0)
+	mi.name = "Malha"
+	no.add_child(mi)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ffd36b")
+	luz.light_energy = 0.9
+	luz.omni_range = 1.4
+	luz.position = Vector3(0, 0.4, 0)
+	no.add_child(luz)
+	moedas_chao.append({"def": m, "no": no})
+
+
+func pegar_moedas(entrada: Dictionary) -> int:
+	def["moedas"].erase(entrada["def"])
+	moedas_chao.erase(entrada)
+	(entrada["no"] as Node3D).queue_free()
+	return entrada["def"]["qtd"]
+
+
+## Estoque do mercador (gerado uma vez por sala, pela seed).
+func loja() -> Array:
+	if not def.has("loja"):
+		var rng := RandomNumberGenerator.new()
+		rng.seed = hash([def["semente"], "loja"])
+		var lista := []
+		var andar: int = def.get("andar", 1)
+		for base in ["brasa_viva", "cristal_gelo", "fragmento_meteoro", "lagrima_abismo"]:
+			if rng.randf() < 0.5:
+				lista.append(Itens.gerar(rng, andar, 0, base))
+		for i in 4:
+			lista.append(Itens.gerar(rng, andar, 1))
+		def["loja"] = lista
+	return def["loja"]
 
 
 func _mostrar_item(item: Dictionary) -> void:

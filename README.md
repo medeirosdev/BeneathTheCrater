@@ -57,6 +57,19 @@ Raridades: **Comum**, **Incomum**, **Raro**, **Épico** e **Lendário**. Épicos
 
 ![Arsenal](capturas/arsenal.png)
 
+## Moedas e mercador
+Inimigos e baús soltam poucas moedas, e um ímã as puxa quando você chega perto. O mercador do acampamento vende essências e equipamento gerados pela seed. Na aba de venda (Tab) ele compra o que está na sua bolsa por 35% do valor. Quando você morre, as moedas ficam no corpo junto com os itens.
+
+## Narrador local (LLM)
+Se o [Ollama](https://ollama.com) estiver rodando com o `qwen2.5:3b`, um narrador local escreve o **nome de cada andar** e o **título, a descrição e um sussurro** de cada sala. O sussurro aparece quando a sala fica vazia. A LLM só escreve texto, num JSON com formato fixo. Mapa, inimigos e itens continuam vindo do gerador por seed. A geração também usa a seed (mesma seed, mesmo texto) e fica em cache em `user://narrador_cache.json`. Sem Ollama, o jogo usa os textos prontos.
+
+```bash
+ollama serve &
+ollama pull qwen2.5:3b
+```
+
+Código em [`scripts/llm/narrador.gd`](scripts/llm/narrador.gd).
+
 ## Vitrines
 No menu: **Bestiário** (criaturas e animações), **Arsenal** (itens sorteados; N troca a seed, ↑↓ muda o andar) e **Vitrine** (diorama dos modelos). Esc volta ao menu.
 

@@ -29,6 +29,7 @@ var andar: Dictionary
 var sala: Sala
 var jogador: RigVoxel
 var vida := VIDA_MAX
+var moedas := 0
 var bolsa := Bolsa.new()
 
 var _seed := 0
@@ -50,6 +51,12 @@ var _minimapa: Minimapa
 var _fade: ColorRect
 var _hud_slots: HBoxContainer
 var _hud_golpe: Label
+var _hud_moedas: Label
+var _loja: PanelContainer
+var _loja_texto: RichTextLabel
+var _loja_aberta := false
+var _loja_vender := false
+var _loja_sel := 0
 var _hud_item: Label
 var _interacao := Callable()
 var _luz_bolsa: OmniLight3D
@@ -64,6 +71,8 @@ var _inv_sel := 0
 ## Nós visuais do equipamento no explorador (armas saindo da bolsa etc.).
 var _visuais_equip: Array[Node3D] = []
 var _pausa: MenuPausa
+var narrador: Narrador
+var _hud_narrador: Label
 # combate de bolsa
 var _combo := 0
 var _fim_ultimo_golpe := -10.0
@@ -113,6 +122,12 @@ func _ready() -> void:
 	_pausa = MenuPausa.new()
 	add_child(_pausa)
 	_pausa.nova_expedicao.connect(_nova_seed)
+	narrador = Narrador.new()
+	add_child(narrador)
+	narrador.andar_narrado.connect(_ao_narrar_andar)
+	narrador.sala_narrada.connect(_ao_narrar_sala)
+	narrador.estado_mudou.connect(func(ativo: bool):
+		_hud_narrador.text = "✦ narrador local · %s" % Narrador.MODELO if ativo else "")
 	jogador = ModelosVoxel.rig("explorador")
 	add_child(jogador)
 	var lanterna := OmniLight3D.new()
@@ -147,7 +162,8 @@ func _ready() -> void:
 
 func _novo_andar() -> void:
 	andar = GeradorAndar.gerar(_seed, _numero)
-	_hud_andar.text = "ANDAR %d   ·   seed %d" % [_numero, _seed]
+	_atualizar_hud_andar()
+	narrador.narrar_andar(andar)
 	if not _captura.is_empty():
 		for s in andar["salas"]:
 			print("sala %d: %s %dx%d portas=%s inimigos=%s" % [s["id"], s["tipo"], s["largura"], s["profundidade"], s["portas"], s["inimigos"]])
@@ -156,6 +172,8 @@ func _novo_andar() -> void:
 
 
 func _entrar_sala(id: int, porta: String) -> void:
+	if _loja_aberta:
+		_fechar_loja()
 	_recolher_bolsa()
 	_carregando = false
 	jogador.carga = 0.0
@@ -183,6 +201,28 @@ func _entrar_sala(id: int, porta: String) -> void:
 	_posicionar_camera(1.0)
 	_minimapa.atualizar(andar, id)
 	_mostrar_titulo(def["titulo"], def["descricao"])
+
+
+func _atualizar_hud_andar() -> void:
+	var nome: String = andar.get("nome", "")
+	_hud_andar.text = ("ANDAR %d  ·  %s  ·  seed %d" % [_numero, nome, _seed]) if nome != "" else ("ANDAR %d   ·   seed %d" % [_numero, _seed])
+
+
+func _ao_narrar_andar(nome: String, intro: String) -> void:
+	_atualizar_hud_andar()
+	if _auto or not _captura.is_empty():
+		print("[narrador] andar: %s — %s" % [nome, intro])
+	if _tempo_na_sala < 3.0 and sala and sala.def["id"] == andar["inicio"]:
+		_mostrar_titulo(nome, intro)
+
+
+func _ao_narrar_sala(id: int) -> void:
+	var def: Dictionary = andar["salas"][id]
+	if _auto or not _captura.is_empty():
+		print("[narrador] sala %d (%s): %s — %s | %s" % [id, def["tipo"], def["titulo"], def["descricao"], def.get("sussurro", "")])
+	# se o jogador acabou de entrar nela, troca o título na tela
+	if sala and sala.def["id"] == id and _tempo_na_sala < 2.5 and id != andar["inicio"]:
+		_mostrar_titulo(def["titulo"], def["descricao"])
 
 
 func _atravessar(dir: String) -> void:
@@ -220,11 +260,12 @@ func _process(delta: float) -> void:
 	_lento -= delta
 	_recarga_dash -= delta
 	_invulneravel -= delta
-	if not _transicao and not _morto and not _inv_aberto:
+	if not _transicao and not _morto and not _inv_aberto and not _loja_aberta:
 		_segurar_clique(delta)
 		_mover_jogador(delta)
 		_fisica_pulo(delta)
 		_pegar_bolsa_do_chao()
+		_pegar_moedas()
 	_inimigos(delta)
 	_animar_bolsa(delta)
 	_posicionar_camera(delta)
@@ -252,6 +293,10 @@ func _process(delta: float) -> void:
 			"soco":
 				jogador.bolsa_na_mao = false
 				_atacar()
+			"loja":
+				moedas = 200
+				_atualizar_moedas()
+				_abrir_loja()
 	if not _captura.is_empty() and _tempo >= _tempo_captura:
 		get_viewport().get_texture().get_image().save_png(_captura)
 		print("Captura salva em ", _captura)
@@ -725,6 +770,25 @@ func _explodir_bolsa() -> void:
 		print("[bot] arremessou a bolsa")
 
 
+func _pegar_moedas() -> void:
+	for m in sala.moedas_chao.duplicate():
+		var no: Node3D = m["no"]
+		var dist := _dist_chao(no.position)
+		if dist < 2.2:
+			# imã: as moedas correm para o explorador
+			var alvo := Vector3(jogador.position.x, no.position.y, jogador.position.z)
+			no.position = no.position.move_toward(alvo, get_process_delta_time() * (4.0 + (2.2 - dist) * 4.0))
+		if dist < 0.5:
+			var qtd := sala.pegar_moedas(m)
+			moedas += qtd
+			_atualizar_moedas()
+			_avisar_item("+%d moedas" % qtd)
+
+
+func _atualizar_moedas() -> void:
+	_hud_moedas.text = "◆ %d moedas" % moedas
+
+
 func _pegar_bolsa_do_chao() -> void:
 	if jogador.bolsa_na_mao or _bolsa_voando or not is_instance_valid(_bolsa_fora):
 		return
@@ -857,8 +921,23 @@ func _matar(e: Dictionary) -> void:
 	sala.inimigos.erase(e)
 	if _auto:
 		print("[bot] derrotou ", e["nome"])
+	if sala.inimigos.is_empty() and sala.def.get("sussurro", "") != "":
+		var sussurro: String = sala.def["sussurro"]
+		var sala_agora := sala
+		get_tree().create_timer(1.6).timeout.connect(func():
+			if sala == sala_agora and not _morto:
+				_mostrar_titulo("", "“%s”" % sussurro))
 	rig.acao_terminou.connect(func(_estado): rig.queue_free())
 	_tremor = 0.9
+	# Moedas (poucas: a economia é apertada).
+	var andar_n: int = sala.def.get("andar", 1)
+	var qtd := randi_range(1, 3) + andar_n - 1
+	if CriaturasVoxel.INFO[e["nome"]]["grupo"] == "Golens":
+		qtd += randi_range(4, 8)
+	var lugar := rig.position
+	get_tree().create_timer(0.5).timeout.connect(func():
+		if is_instance_valid(sala):
+			sala.largar_moedas(qtd, lugar))
 	# Saque: golens sempre deixam algo; os outros às vezes.
 	var golem: bool = CriaturasVoxel.INFO[e["nome"]]["grupo"] == "Golens"
 	if golem or randf() < 0.3:
@@ -960,9 +1039,13 @@ func _inimigos(delta: float) -> void:
 		var alcance := 4.5 if mago else 1.5
 		if dist > alcance:
 			var flutua := rig.locomocao == RigVoxel.Locomocao.FLUTUANTE
-			var nova := rig.position + para.normalized() * _velocidade(e["nome"]) * fator * delta
+			var vel := _velocidade(e["nome"]) * fator * delta
+			var nova := rig.position + para.normalized() * vel
 			if sala.pode_andar(nova, 0.4, flutua) and not _perto_de_outro(e, nova):
 				rig.position = nova
+				e.erase("caminho")
+			else:
+				_contornar(e, vel, flutua, delta)
 			rig.tocar(E.ANDAR)
 		else:
 			rig.tocar(E.PARADO)
@@ -974,6 +1057,30 @@ func _inimigos(delta: float) -> void:
 				else:
 					rig.tocar(E.ATACAR)
 					_golpe_inimigo(e)
+
+
+## Caminho bloqueado: segue um caminho da grade até o jogador (recalcula a
+## cada 0,7 s), como o bot faz.
+func _contornar(e: Dictionary, vel: float, flutua: bool, delta: float) -> void:
+	var rig: RigVoxel = e["rig"]
+	e["t_caminho"] = e.get("t_caminho", 0.0) - delta
+	if e["t_caminho"] <= 0.0 or not e.has("caminho"):
+		e["t_caminho"] = 0.7
+		e["caminho"] = sala.caminho(rig.position, jogador.position, 0.4)
+	var cam: PackedVector3Array = e["caminho"]
+	while cam.size() > 1 and Vector2(cam[0].x - rig.position.x, cam[0].z - rig.position.z).length() < 0.3:
+		cam.remove_at(0)
+	e["caminho"] = cam
+	if cam.is_empty():
+		return
+	var passo := cam[0] - rig.position
+	passo.y = 0.0
+	if passo.length() < 0.01:
+		return
+	var nova := rig.position + passo.normalized() * vel
+	if sala.pode_andar(nova, 0.38, flutua) and not _perto_de_outro(e, nova):
+		rig.position = nova
+	rig.rotation.y = lerp_angle(rig.rotation.y, atan2(passo.x, passo.z), minf(1.0, 8.0 * delta))
 
 
 func _golpe_inimigo(e: Dictionary) -> void:
@@ -1057,7 +1164,9 @@ func _morrer() -> void:
 	_carregando = false
 	jogador.carga = 0.0
 	var deixados := bolsa.esvaziar()
-	sala.def["corpos"].append({"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados})
+	sala.def["corpos"].append({"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados, "moedas": moedas})
+	moedas = 0
+	_atualizar_moedas()
 	_atualizar_bolsa()
 	_inv_aberto = false
 	_inventario.visible = false
@@ -1108,7 +1217,7 @@ func _avisos() -> void:
 	var texto := ""
 	_interacao = Callable()
 	var item_perto: Dictionary = {}
-	if not _morto and not _transicao and not _inv_aberto:
+	if not _morto and not _transicao and not _inv_aberto and not _loja_aberta:
 		var melhor := 1.4
 		for corpo in sala.corpos_com_bolsa:
 			var dist := _dist_chao(corpo["pos"])
@@ -1116,6 +1225,10 @@ func _avisos() -> void:
 				melhor = dist
 				texto = "[E] revirar o corpo do explorador (%d itens)" % (corpo["def"]["itens"] as Array).size()
 				_interacao = _revirar_corpo.bind(corpo)
+		if sala.mercador_pos != Vector3.INF and _dist_chao(sala.mercador_pos) < 2.0:
+			melhor = _dist_chao(sala.mercador_pos)
+			texto = "[E] negociar com o mercador"
+			_interacao = _abrir_loja
 		for bau in sala.baus:
 			var dist := _dist_chao(bau["pos"])
 			if dist < melhor:
@@ -1141,7 +1254,7 @@ func _avisos() -> void:
 				else:
 					texto = "O guardião ainda vigia o selo."
 	_hud_aviso.text = texto
-	if not _inv_aberto:
+	if not _inv_aberto and not _loja_aberta:
 		_mostrar_cartao(item_perto)
 
 
@@ -1179,6 +1292,7 @@ func _abrir_bau(bau: Dictionary) -> void:
 	var itens := sala.abrir_bau(bau)
 	for it in itens:
 		sala.largar_item(it, bau["pos"], 1.0)
+	sala.largar_moedas(randi_range(4, 10) + 2 * sala.def.get("andar", 1), bau["pos"])
 	_explosao(bau["pos"] + Vector3(0, 0.6, 0), ["fogo"], 0.7)
 	_avisar_item("O baú range e se abre: %d itens" % itens.size())
 	if _auto:
@@ -1187,10 +1301,13 @@ func _abrir_bau(bau: Dictionary) -> void:
 
 ## Os itens do corpo se espalham no chão para você escolher.
 func _revirar_corpo(corpo: Dictionary) -> void:
+	var moedas_corpo: int = corpo["def"].get("moedas", 0)
+	corpo["def"]["moedas"] = 0
 	var itens := sala.esvaziar_corpo(corpo)
 	for it: Dictionary in itens:
 		it.erase("largado")
 		sala.largar_item(it, corpo["pos"], 1.0)
+	sala.largar_moedas(moedas_corpo, corpo["pos"])
 	_avisar_item("Você revira a bolsa do explorador caído")
 	if _auto:
 		print("[bot] revirou um corpo: %d itens" % itens.size())
@@ -1231,6 +1348,97 @@ func _mostrar_cartao(item: Dictionary, titulo_extra := "") -> void:
 		t += "[i][color=#9aa3b2]\"%s\"[/color][/i]\n" % item["texto"]
 	t += "[color=#d4a94a]vale ~%d moedas[/color]" % item["preco"]
 	_cartao_texto.text = t
+
+
+# --- Loja do mercador -------------------------------------------------------------
+
+const FALAS_MERCADOR := [
+	"Ouro primeiro. Conversa depois.",
+	"Tudo isso veio de gente que não voltou.",
+	"Não pergunte de onde. Pergunte quanto.",
+	"Lá embaixo ninguém aceita fiado.",
+]
+
+
+func _abrir_loja() -> void:
+	_loja_aberta = true
+	_loja_vender = false
+	_loja_sel = 0
+	_loja.visible = true
+	_desenhar_loja(FALAS_MERCADOR[randi() % FALAS_MERCADOR.size()])
+
+
+func _fechar_loja() -> void:
+	_loja_aberta = false
+	_loja.visible = false
+	_mostrar_cartao({})
+
+
+func _preco_venda(item: Dictionary) -> int:
+	return maxi(1, int(item["preco"] * 0.35))
+
+
+func _lista_loja() -> Array:
+	return bolsa.itens.duplicate() if _loja_vender else sala.loja()
+
+
+func _desenhar_loja(fala := "") -> void:
+	var lista := _lista_loja()
+	_loja_sel = clampi(_loja_sel, 0, maxi(0, lista.size() - 1))
+	var t := "[font_size=26]MERCADOR[/font_size]   [color=#d4a94a]◆ %d moedas[/color]\n" % moedas
+	if fala != "":
+		t += "[i][color=#9aa3b2]\"%s\"[/color][/i]\n" % fala
+	t += "[color=#7d8696]%s · Tab: %s · W/S escolher · Esc sair[/color]\n\n" % [
+		"Enter/E vender" if _loja_vender else "Enter/E comprar", "comprar" if _loja_vender else "vender"]
+	t += "[color=#9aa3b2]%s[/color]\n" % ("SUA BOLSA (vende por 35%)" if _loja_vender else "À VENDA")
+	if lista.is_empty():
+		t += "[color=#5a6270]   (nada)[/color]\n"
+	for i in lista.size():
+		var it: Dictionary = lista[i]
+		var cor := Itens.cor_raridade(it["raridade"]).to_html(false)
+		var marca := "[color=#ffd36b]▶[/color] " if i == _loja_sel else "   "
+		var preco := _preco_venda(it) if _loja_vender else int(it["preco"])
+		var cor_preco := "d4a94a" if _loja_vender or preco <= moedas else "ff6a5a"
+		t += "%s[color=#%s]%s[/color]  [color=#%s]◆ %d[/color]\n" % [marca, cor, it["nome"], cor_preco, preco]
+	_loja_texto.text = t
+	if not lista.is_empty():
+		_mostrar_cartao(lista[_loja_sel], "vender" if _loja_vender else "comprar")
+	else:
+		_mostrar_cartao({})
+
+
+func _negociar() -> void:
+	var lista := _lista_loja()
+	if lista.is_empty():
+		return
+	var it: Dictionary = lista[_loja_sel]
+	if _loja_vender:
+		bolsa.remover(it)
+		moedas += _preco_venda(it)
+		_avisar_item("Vendido: +%d moedas" % _preco_venda(it))
+	else:
+		var preco: int = it["preco"]
+		if preco > moedas:
+			_desenhar_loja("Volte quando tiver ouro de verdade.")
+			return
+		if Bolsa.vai_dentro(it):
+			if not bolsa.adicionar(it):
+				_desenhar_loja("Sua bolsa está cheia. Venda algo antes.")
+				return
+		else:
+			var troca := bolsa.equipar(it)
+			var antigo: Dictionary = troca["antigo"]
+			if not antigo.is_empty() and not (antigo["base"] == "saco_lona" and antigo["raridade"] == 0):
+				antigo["largado"] = true
+				sala.largar_item(antigo, jogador.position, 0.9)
+			for sobra: Dictionary in troca["sobra"]:
+				sala.largar_item(sobra, jogador.position, 1.0)
+		moedas -= preco
+		sala.loja().erase(it)
+		_avisar_item("Comprado: %s" % it["nome"])
+	_atualizar_moedas()
+	_atualizar_bolsa()
+	_desenhar_loja("Bom negócio. Para mim.")
 
 
 # --- Inventário (Tab) -----------------------------------------------------------
@@ -1609,6 +1817,8 @@ func _criar_hud() -> void:
 		_vida.add_child(c)
 	_atualizar_vida()
 
+	_hud_moedas = _rotulo(camada, Vector2(260, 52), 18, Color("#ffd36b"))
+	_atualizar_moedas()
 	var titulo_bolsa := _rotulo(camada, Vector2(32, 82), 13, Color("#9aa3b2"))
 	titulo_bolsa.text = "BOLSA"
 	_hud_slots = HBoxContainer.new()
@@ -1629,11 +1839,16 @@ func _criar_hud() -> void:
 	_hud_item.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_cartao = _painel(camada)
-	_ancorar(_cartao, Control.PRESET_BOTTOM_RIGHT, -460, -420, -24, -60)
+	_ancorar(_cartao, Control.PRESET_BOTTOM_RIGHT, -460, -70, -24, -60)
+	_cartao.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_cartao_texto = _cartao.get_child(0)
 	_cartao.visible = false
+	_loja = _painel(camada)
+	_ancorar(_loja, Control.PRESET_TOP_LEFT, 24, 180, 560, 190)
+	_loja_texto = _loja.get_child(0)
+	_loja.visible = false
 	_inventario = _painel(camada)
-	_ancorar(_inventario, Control.PRESET_CENTER_LEFT, 24, -300, 520, 300)
+	_ancorar(_inventario, Control.PRESET_TOP_LEFT, 24, 180, 540, 190)
 	_inventario_texto = _inventario.get_child(0)
 	_inventario.visible = false
 
@@ -1649,6 +1864,10 @@ func _criar_hud() -> void:
 	var ajuda := _rotulo(camada, Vector2.ZERO, 14, Color("#7d8696"))
 	_ancorar(ajuda, Control.PRESET_BOTTOM_LEFT, 32, -44, 900, -20)
 	ajuda.text = "WASD andar · Clique golpe (segurar = forte) · Direito arremessa a bolsa · Espaço pula · Shift desliza · E pegar · Tab bolsa · Esc pausa"
+
+	_hud_narrador = _rotulo(camada, Vector2.ZERO, 14, Color("#8f7fd8"))
+	_ancorar(_hud_narrador, Control.PRESET_BOTTOM_RIGHT, -420, -44, -24, -20)
+	_hud_narrador.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 
 	_minimapa = Minimapa.new()
 	camada.add_child(_minimapa)
@@ -1761,7 +1980,7 @@ func _unhandled_input(evento: InputEvent) -> void:
 		return
 	if evento is InputEventMouseButton:
 		var mb := evento as InputEventMouseButton
-		if _inv_aberto or _morto:
+		if _inv_aberto or _morto or _loja_aberta:
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
@@ -1774,6 +1993,23 @@ func _unhandled_input(evento: InputEvent) -> void:
 	if not (evento is InputEventKey and evento.pressed and not evento.echo):
 		return
 	var tecla := (evento as InputEventKey).keycode
+	if _loja_aberta:
+		match tecla:
+			KEY_W, KEY_UP:
+				_loja_sel -= 1
+				_desenhar_loja()
+			KEY_S, KEY_DOWN:
+				_loja_sel += 1
+				_desenhar_loja()
+			KEY_E, KEY_ENTER, KEY_KP_ENTER:
+				_negociar()
+			KEY_TAB:
+				_loja_vender = not _loja_vender
+				_loja_sel = 0
+				_desenhar_loja()
+			KEY_ESCAPE:
+				_fechar_loja()
+		return
 	if _inv_aberto:
 		match tecla:
 			KEY_W, KEY_UP:
@@ -1816,6 +2052,8 @@ func _nova_seed() -> void:
 	_seed = randi() % 1000000
 	_numero = 1
 	bolsa.esvaziar()
+	moedas = 0
+	_atualizar_moedas()
 	_atualizar_bolsa()
 	vida = _vida_max()
 	_atualizar_vida()

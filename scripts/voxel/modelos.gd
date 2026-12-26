@@ -1,16 +1,18 @@
 class_name ModelosVoxel
 extends RefCounted
-## Catálogo dos modelos voxel do jogo. Cada função devolve um ArrayMesh.
+## Catálogo dos modelos voxel do jogo (cenário e objetos). Cada função devolve
+## um ArrayMesh. Criaturas animadas: ModelosVoxel.rig(nome), ver CriaturasVoxel.
 ## Escala: 1 voxel = 0,1 m (personagens ~1,8 m; peças de dungeon 2 x 2 m).
 
 const S := 0.1
+## Objetos estáticos. As criaturas ficam em CriaturasVoxel.INFO.
 const NOMES: Array[String] = [
-	"explorador", "mercador", "rastejador_gelo", "golem_meteorito",
 	"chao_pedra", "parede_pedra", "pilar", "porta_selada", "bau", "caixote",
 	"fogueira", "chama", "tocha", "cristais_gelo", "saco_moedas", "tanque_agua",
 ]
 
 static var _cache: Dictionary = {}
+static var _rigs: Dictionary = {}
 
 # Paleta compartilhada
 const PELE := Color("#d9a27e")
@@ -41,11 +43,9 @@ static func obter(nome: String) -> ArrayMesh:
 
 
 static func criar(nome: String) -> ArrayMesh:
+	if CriaturasVoxel.existe(nome):
+		return CriaturasVoxel.builder(nome).construir()
 	match nome:
-		"explorador": return explorador()
-		"mercador": return mercador()
-		"rastejador_gelo": return rastejador_gelo()
-		"golem_meteorito": return golem_meteorito()
 		"chao_pedra": return chao_pedra(1)
 		"parede_pedra": return parede_pedra(1)
 		"pilar": return pilar()
@@ -62,229 +62,18 @@ static func criar(nome: String) -> ArrayMesh:
 	return ArrayMesh.new()
 
 
-# =============================================================================
-# PERSONAGENS
-# =============================================================================
-
-## O explorador escolhido: macacão escuro, capuz laranja de proteção com visor
-## redondo de vidro, manto sobre o ombro e um saco enorme preso por correias.
-static func explorador() -> ArrayMesh:
-	var v := VoxelBuilder.new(S)
-	var traje := Color("#262631")
-	var traje_esc := Color("#1c1c25")
-	var laranja := Color("#f07a22")
-	var laranja_esc := Color("#b8531c")
-	var correia := Color("#6e2a24")
-	var argola := Color("#9a7a62")
-	var saco := Color("#34444f")
-	var vidro := Color("#a59cf0")
-
-	# Botas e pernas
-	v.caixa_espelho(Vector3i(-3, 0, -1), Vector3i(-1, 1, 1), Color("#4a2620"))
-	v.caixa_espelho(Vector3i(-3, 0, 2), Vector3i(-1, 0, 2), Color("#4a2620"))
-	v.caixa_espelho(Vector3i(-3, 2, -1), Vector3i(-1, 4, 0), traje_esc)
-	# Tronco, braços, luvas
-	v.caixa(Vector3i(-4, 5, -2), Vector3i(3, 11, 1), traje)
-	v.caixa_espelho(Vector3i(-6, 6, -1), Vector3i(-5, 10, 0), traje)
-	v.caixa_espelho(Vector3i(-6, 4, -1), Vector3i(-5, 5, 0), Color("#3b2b2b"))
-	# Cinto, correias do peito e argolas
-	v.caixa(Vector3i(-4, 6, -2), Vector3i(3, 6, 1), correia)
-	v.caixa(Vector3i(-1, 6, 2), Vector3i(0, 6, 2), argola, 0.0, 0.35)
-	v.caixa_espelho(Vector3i(-3, 7, 2), Vector3i(-3, 11, 2), correia)
-	v.caixa_espelho(Vector3i(-3, 9, 3), Vector3i(-3, 9, 3), argola, 0.0, 0.35)
-	v.caixa_espelho(Vector3i(-3, 11, -3), Vector3i(-3, 12, -2), correia)
-
-	# Saco enorme nas costas
-	v.elipsoide(Vector3(0, 10.0, -7.5), Vector3(6.8, 6.5, 4.5), saco)
-	v.caixa(Vector3i(-1, 16, -9), Vector3i(0, 17, -7), Color("#283640"))
-	v.caixa(Vector3i(-2, 15, -9), Vector3i(1, 15, -7), correia)
-	for p: Vector3i in v.voxels.keys():
-		if p.z <= -4 and v.voxels[p][0] == saco and (p.y == 10 or ((p.x == -1 or p.x == 0) and p.z <= -9)):
-			v.pintar(p, correia)
-	for x in range(-3, 3):
-		for y in range(6, 12):
-			var d := Vector2(x + 0.5, y + 0.5).distance_to(Vector2(0.0, 8.5))
-			if d >= 1.5 and d <= 2.6:
-				v.por(Vector3i(x, y, -13), argola, 0.0, 0.35)
-	v.geada(GELO, 0.35, 12)
-
-	# Manto laranja caindo pelo ombro esquerdo e pelas costas
-	v.caixa(Vector3i(-7, 10, -3), Vector3i(-3, 11, 2), laranja)
-	v.caixa(Vector3i(-7, 4, -3), Vector3i(-7, 9, 1), laranja)
-	v.caixa(Vector3i(-8, 3, -2), Vector3i(-7, 4, 1), laranja)
-	v.caixa(Vector3i(-6, 6, -3), Vector3i(-4, 9, -3), laranja)
-	for p: Vector3i in v.voxels.keys():
-		if v.voxels[p][0] == laranja and p.x <= -6 and p.z % 2 == 0:
-			v.pintar(p, laranja_esc)
-
-	# Capuz arredondado com ponta caída para trás
-	v.elipsoide(Vector3(0, 15.0, -0.5), Vector3(5.6, 4.4, 5.0), laranja)
-	v.elipsoide(Vector3(0, 18.5, -2.5), Vector3(2.5, 1.8, 2.5), laranja)
-	v.elipsoide(Vector3(0, 11.5, -0.5), Vector3(6.2, 1.8, 4.2), laranja)
-	v.caixa(Vector3i(-4, 8, 2), Vector3i(-1, 10, 2), laranja)
-	v.caixa(Vector3i(-4, 9, 3), Vector3i(-2, 10, 3), laranja_esc)
-	for p: Vector3i in v.voxels.keys():
-		if v.voxels[p][0] == laranja and p.y >= 11 and (p.x < -3 or p.x > 2) and p.y % 3 == 0:
-			v.pintar(p, laranja_esc)
-
-	# Visor redondo: aro escuro e vidro lilás com reflexo
-	var centro_visor := Vector2(0.0, 15.5)
-	var raio_visor := 2.5
-	for x in range(-5, 5):
-		for y in range(11, 21):
-			var d := Vector2(x + 0.5, y + 0.5).distance_to(centro_visor)
-			if d <= raio_visor:
-				v.esvaziar(Vector3i(x, y, 3), Vector3i(x, y, 7))
-				var cor := vidro.lerp(Color("#5a4fb0"), clampf((x - y + 16) / 6.0, 0.0, 1.0))
-				v.por(Vector3i(x, y, 2), cor, 0.08, 0.05)
-			elif d <= raio_visor + 0.9:
-				for z in range(7, -1, -1):
-					if v.tem(Vector3i(x, y, z)):
-						v.pintar(Vector3i(x, y, z), Color("#4a2416"), -1.0, 0.4)
-						break
-	v.por(Vector3i(-1, 16, 2), Color("#ffffff"), 1.2, 0.05)
-	v.por(Vector3i(-2, 16, 2), Color("#ddd8ff"), 0.6, 0.05)
-
-	# Cordões do capuz com contas
-	for x in [-2, 1]:
-		v.caixa(Vector3i(x, 10, 4), Vector3i(x, 11, 4), Color("#3a2a22"))
-		v.por(Vector3i(x, 9, 4), Color("#7b5cff"), 0.5, 0.2)
-
-	# Lanterna de brasa na mão direita
-	v.caixa(Vector3i(4, 3, -1), Vector3i(5, 3, 0), METAL)
-	v.caixa(Vector3i(4, 1, -1), Vector3i(5, 2, 0), Color("#ffb347"), 2.5)
-	v.caixa(Vector3i(4, 0, -1), Vector3i(5, 0, 0), METAL)
-	return v.construir()
-
-
-## O mercador da cratera: chapéu de pele, barba, mochila cheia de mercadorias.
-static func mercador() -> ArrayMesh:
-	var v := VoxelBuilder.new(S)
-	var casaco := Color("#6b3b2e")
-	var avental := Color("#8b7a5a")
-	var barba := Color("#bfb8ad")
-	var chapeu := Color("#5b4636")
-
-	v.caixa_espelho(Vector3i(-3, 0, -1), Vector3i(-1, 1, 1), BOTA)
-	v.caixa_espelho(Vector3i(-3, 2, -1), Vector3i(-1, 3, 0), CALCA)
-	# Casaco largo
-	v.caixa(Vector3i(-5, 4, -3), Vector3i(4, 4, 2), PELO)
-	v.caixa(Vector3i(-5, 5, -3), Vector3i(4, 10, 2), casaco)
-	v.caixa(Vector3i(-3, 5, 3), Vector3i(2, 8, 3), avental)
-	v.caixa(Vector3i(-5, 9, -3), Vector3i(4, 9, 3), COURO)
-	v.caixa(Vector3i(-1, 9, 4), Vector3i(0, 9, 4), OURO, 0.0, 0.35)
-	# Bolsa de moedas
-	v.caixa(Vector3i(5, 6, 0), Vector3i(5, 8, 1), Color("#7a5a2a"))
-	v.por(Vector3i(5, 7, 2), OURO, 0.3, 0.3)
-	# Braços e mãos
-	v.caixa_espelho(Vector3i(-7, 6, -1), Vector3i(-6, 10, 0), casaco)
-	v.caixa_espelho(Vector3i(-7, 5, -1), Vector3i(-6, 5, 0), PELE)
-	# Cabeça, barba, nariz, olhos
-	v.caixa(Vector3i(-3, 11, -2), Vector3i(2, 15, 2), PELE)
-	v.caixa(Vector3i(-3, 9, 3), Vector3i(2, 11, 3), barba)
-	v.caixa(Vector3i(-3, 11, 1), Vector3i(-3, 12, 2), barba)
-	v.caixa(Vector3i(2, 11, 1), Vector3i(2, 12, 2), barba)
-	v.caixa_espelho(Vector3i(-3, 12, 3), Vector3i(-2, 12, 3), barba)
-	v.caixa(Vector3i(-1, 12, 3), Vector3i(0, 13, 3), Color("#c98b67"))
-	v.por(Vector3i(-2, 13, 2), OLHO)
-	v.por(Vector3i(1, 13, 2), OLHO)
-	v.caixa_espelho(Vector3i(-3, 14, 3), Vector3i(-2, 14, 3), barba)
-	# Chapéu de pele
-	v.caixa(Vector3i(-4, 15, -3), Vector3i(3, 18, 3), chapeu)
-	v.caixa(Vector3i(-4, 15, -3), Vector3i(3, 15, 3), PELO)
-	for x in [-4, 3]:
-		for z in [-3, 3]:
-			v.tirar(Vector3i(x, 18, z))
-	# Mochila gigante: tapete enrolado, panela, lamparina
-	v.caixa(Vector3i(-4, 6, -7), Vector3i(3, 14, -4), COURO)
-	v.caixa(Vector3i(-3, 8, -8), Vector3i(2, 11, -8), COURO_ESC)
-	v.caixa(Vector3i(-5, 15, -7), Vector3i(4, 16, -5), Color("#7a3d4a"))
-	v.caixa(Vector3i(-6, 11, -6), Vector3i(-5, 12, -5), METAL)
-	v.caixa(Vector3i(4, 12, -6), Vector3i(4, 13, -6), Color("#ffb347"), 2.0)
-	v.geada(GELO, 0.5, 21)
-	return v.construir()
-
-
-# =============================================================================
-# INIMIGOS
-# =============================================================================
-
-## Rastejador de gelo: inseto de seis patas com cristais nas costas
-## e quatro olhos que brilham no escuro.
-static func rastejador_gelo() -> ArrayMesh:
-	var v := VoxelBuilder.new(S)
-	var carapaca := Color("#7fa9c4")
-	var carapaca_esc := Color("#4e7390")
-	var barriga := Color("#2e3d4c")
-	var olho := Color("#5ff3ff")
-
-	v.caixa(Vector3i(-3, 3, -6), Vector3i(2, 5, 4), barriga)
-	v.caixa(Vector3i(-4, 5, -5), Vector3i(3, 7, 3), carapaca, 0.0, 0.4)
-	v.caixa(Vector3i(-3, 8, -4), Vector3i(2, 8, 2), carapaca, 0.0, 0.4)
-	for z in [-3, 0]:
-		for x in range(-4, 4):
-			for y in range(5, 9):
-				v.pintar(Vector3i(x, y, z), carapaca_esc)
-	# Cabeça e olhos
-	v.caixa(Vector3i(-3, 3, 5), Vector3i(2, 6, 8), carapaca_esc, 0.0, 0.4)
-	v.caixa(Vector3i(-2, 7, 5), Vector3i(1, 7, 7), carapaca, 0.0, 0.4)
-	v.por(Vector3i(-3, 5, 8), olho, 2.5)
-	v.por(Vector3i(2, 5, 8), olho, 2.5)
-	v.por(Vector3i(-2, 6, 8), olho, 2.5)
-	v.por(Vector3i(1, 6, 8), olho, 2.5)
-	# Mandíbulas de gelo
-	v.caixa_espelho(Vector3i(-3, 3, 9), Vector3i(-3, 3, 10), GELO, 0.0, 0.15)
-	v.caixa_espelho(Vector3i(-2, 3, 11), Vector3i(-2, 3, 11), GELO, 0.0, 0.15)
-	# Seis patas
-	for z in [-4, 0, 3]:
-		v.caixa_espelho(Vector3i(-6, 6, z), Vector3i(-5, 6, z), carapaca_esc)
-		v.caixa_espelho(Vector3i(-7, 6, z), Vector3i(-7, 7, z), carapaca_esc)
-		v.caixa_espelho(Vector3i(-8, 1, z), Vector3i(-8, 6, z), carapaca_esc)
-		v.caixa_espelho(Vector3i(-8, 0, z), Vector3i(-8, 0, z), GELO, 0.0, 0.15)
-	# Ferrão
-	v.caixa(Vector3i(-1, 5, -8), Vector3i(0, 6, -6), carapaca_esc)
-	v.caixa(Vector3i(-1, 7, -9), Vector3i(0, 8, -9), carapaca_esc)
-	v.por(Vector3i(0, 9, -9), GELO_BRILHO, 1.0, 0.1)
-	# Cristais nas costas
-	for c in [Vector3(-1.5, 9, -2.5), Vector3(1.5, 9, -1.0), Vector3(-0.5, 9, 0.8), Vector3(2.0, 8.5, 1.8), Vector3(-2.5, 8.5, 1.0)]:
-		var inclinacao := Vector3(c.x * 0.25, 1.0, c.z * 0.15)
-		v.cristal(c, inclinacao, 3.0 + VoxelBuilder.aleatorio(Vector3i(c), 3) * 2.5, 0.9, GELO_BRILHO, 0.7)
-	return v.construir()
-
-
-## Golem de meteorito: rocha viva com veias incandescentes do meteoro
-## e um núcleo pulsante no peito.
-static func golem_meteorito() -> ArrayMesh:
-	var v := VoxelBuilder.new(S)
-	var rocha := Color("#4a4850")
-	var rocha_esc := Color("#34333a")
-	var veia := Color("#ff5a2a")
-	var nucleo := Color("#ffc46b")
-	var cristal_meteoro := Color("#c08cff")
-
-	v.caixa_espelho(Vector3i(-6, 0, -2), Vector3i(-3, 6, 2), rocha_esc)
-	v.caixa(Vector3i(-6, 7, -3), Vector3i(5, 9, 3), rocha)
-	v.caixa(Vector3i(-7, 10, -4), Vector3i(6, 17, 4), rocha)
-	v.caixa(Vector3i(-8, 15, -4), Vector3i(7, 19, 4), rocha)
-	# Braços enormes e punhos
-	v.caixa_espelho(Vector3i(-12, 8, -3), Vector3i(-9, 18, 2), rocha)
-	v.caixa_espelho(Vector3i(-13, 3, -3), Vector3i(-9, 7, 3), rocha_esc)
-	# Cabeça afundada
-	v.caixa(Vector3i(-3, 20, -2), Vector3i(2, 23, 2), rocha_esc)
-	v.veias(veia, 1.8, 5, 0.06)
-	v.geada(GELO, 0.25, 31)
-	# Núcleo no peito, emoldurado
-	v.caixa(Vector3i(-3, 11, 5), Vector3i(2, 17, 5), rocha_esc)
-	v.esvaziar(Vector3i(-2, 12, 5), Vector3i(1, 16, 5))
-	v.caixa(Vector3i(-2, 12, 4), Vector3i(1, 16, 4), nucleo, 3.0)
-	# Olhos
-	v.por(Vector3i(-2, 21, 2), nucleo, 3.0)
-	v.por(Vector3i(1, 21, 2), nucleo, 3.0)
-	# Cristais do meteoro saindo dos ombros
-	v.cristal(Vector3(-6.5, 19.5, -1.0), Vector3(-0.4, 1.0, -0.2), 4.5, 1.2, cristal_meteoro, 1.2)
-	v.cristal(Vector3(-4.0, 19.5, 1.5), Vector3(-0.1, 1.0, 0.3), 3.0, 0.8, cristal_meteoro, 1.2)
-	v.cristal(Vector3(6.0, 19.5, 0.0), Vector3(0.5, 1.0, 0.0), 3.5, 1.0, cristal_meteoro, 1.2)
-	return v.construir()
+## Criatura pronta e animada (RigVoxel). Cada chamada devolve uma instância nova.
+static func rig(nome: String) -> RigVoxel:
+	if not _rigs.has(nome):
+		var novo := CriaturasVoxel.builder(nome).construir_rig()
+		CriaturasVoxel.configurar(novo, nome)
+		for filho in novo.find_children("*", "", true, false):
+			filho.owner = novo
+		var cena := PackedScene.new()
+		cena.pack(novo)
+		novo.free()
+		_rigs[nome] = cena
+	return (_rigs[nome] as PackedScene).instantiate() as RigVoxel
 
 
 # =============================================================================

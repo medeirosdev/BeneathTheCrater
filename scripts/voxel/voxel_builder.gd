@@ -24,19 +24,48 @@ var variacao := 0.06
 ## Vector3i -> [Color, brilho: float, rugosidade: float]
 var voxels: Dictionary = {}
 
+## Partes articuladas (para animação). Todo voxel pertence à parte ativa
+## no momento em que foi colocado. Sem chamar parte(), tudo fica em "corpo".
+var dono: Dictionary = {}  # Vector3i -> nome da parte
+var partes: Dictionary = {"corpo": {"pivo": Vector3.ZERO, "pai": "", "fase": 0.0}}
+var ordem_partes: Array[String] = ["corpo"]
+var parte_atual := "corpo"
+
 
 func _init(tamanho_voxel := 0.1) -> void:
 	tamanho = tamanho_voxel
+
+
+# --- Partes -------------------------------------------------------------------
+
+## Ativa (e cria, se preciso) uma parte. O pivô é em coordenadas de voxel
+## (o voxel p ocupa o cubo [p, p+1]); `pai` é outra parte; `fase` defasa o
+## movimento (ex.: perna esquerda 0, direita PI).
+func parte(nome: String, pivo := Vector3.ZERO, pai := "", fase := 0.0) -> void:
+	if not partes.has(nome):
+		partes[nome] = {"pivo": pivo, "pai": pai, "fase": fase}
+		ordem_partes.append(nome)
+	parte_atual = nome
+
+
+func voxels_da_parte(nome: String) -> Array:
+	var lista := []
+	for p: Vector3i in voxels:
+		if dono[p] == nome:
+			lista.append(p)
+	return lista
 
 
 # --- Primitivas ---------------------------------------------------------------
 
 func por(p: Vector3i, cor: Color, brilho := 0.0, rug := RUGOSIDADE_PADRAO) -> void:
 	voxels[p] = [cor, brilho, rug]
+	dono[p] = parte_atual
 
 
 func tirar(p: Vector3i) -> void:
 	voxels.erase(p)
+	dono.erase(p)
 
 
 func tem(p: Vector3i) -> bool:
@@ -60,7 +89,7 @@ func esvaziar(a: Vector3i, b: Vector3i) -> void:
 	for x in range(mini(a.x, b.x), maxi(a.x, b.x) + 1):
 		for y in range(mini(a.y, b.y), maxi(a.y, b.y) + 1):
 			for z in range(mini(a.z, b.z), maxi(a.z, b.z) + 1):
-				voxels.erase(Vector3i(x, y, z))
+				tirar(Vector3i(x, y, z))
 
 
 func esfera(centro: Vector3, raio: float, cor: Color, brilho := 0.0, rug := RUGOSIDADE_PADRAO) -> void:
@@ -146,21 +175,77 @@ static func aleatorio(p: Vector3i, semente := 0) -> float:
 
 # --- Malha --------------------------------------------------------------------
 
-## Gera a malha. Com `centralizar`, a base fica em y = 0 e o centro em x/z = 0.
+## Gera uma malha única (objetos estáticos). Base em y = 0, centro em x/z = 0.
 func construir(centralizar := true) -> ArrayMesh:
-	var malha := ArrayMesh.new()
-	if voxels.is_empty():
-		return malha
+	var desloc := _deslocamento() if centralizar else Vector3.ZERO
+	return _malha("", desloc, Vector3.ZERO)
 
+
+## Gera um rig animável: RigVoxel > Raiz > partes (Node3D no pivô) > malhas.
+func construir_rig() -> RigVoxel:
+	var desloc := _deslocamento()
+	var rig := RigVoxel.new()
+	var raiz := Node3D.new()
+	raiz.name = "Raiz"
+	rig.add_child(raiz)
+	var nos := {}
+	var pivos := {}
+	for nome in ordem_partes:
+		var info: Dictionary = partes[nome]
+		var pivo_m: Vector3 = (info["pivo"] + desloc) * tamanho
+		pivos[nome] = pivo_m
+		var pai: String = info["pai"]
+		var no_pai: Node3D = nos.get(pai, raiz)
+		var no := Node3D.new()
+		no.name = nome
+		no.position = pivo_m - pivos.get(pai, Vector3.ZERO)
+		no.set_meta("parte", nome)
+		no.set_meta("fase", info["fase"])
+		no_pai.add_child(no)
+		nos[nome] = no
+		_guardar_voxels(no, nome, desloc, pivo_m)
+		var malha := _malha(nome, desloc, pivo_m)
+		if malha.get_surface_count() > 0:
+			var mi := MeshInstance3D.new()
+			mi.name = "Malha"
+			mi.mesh = malha
+			no.add_child(mi)
+	rig.tamanho_voxel = tamanho
+	return rig
+
+
+## Guarda os voxels da superfície de cada parte (posição local e cor linear,
+## com o brilho no alfa) para a criatura poder se despedaçar ao morrer.
+func _guardar_voxels(no: Node3D, nome: String, desloc: Vector3, origem: Vector3) -> void:
+	var posicoes := PackedVector3Array()
+	var cores := PackedColorArray()
+	for p: Vector3i in voxels:
+		if dono[p] != nome or not exposto(p):
+			continue
+		var d: Array = voxels[p]
+		var c: Color = (d[0] as Color).srgb_to_linear()
+		c.a = d[1]
+		posicoes.append((Vector3(p) + Vector3(0.5, 0.5, 0.5) + desloc) * tamanho - origem)
+		cores.append(c)
+	no.set_meta("voxels_pos", posicoes)
+	no.set_meta("voxels_cor", cores)
+
+
+func _deslocamento() -> Vector3:
+	if voxels.is_empty():
+		return Vector3.ZERO
 	var mn := Vector3i(1 << 30, 1 << 30, 1 << 30)
 	var mx := -mn
 	for p: Vector3i in voxels:
 		mn = mn.min(p)
 		mx = mx.max(p)
-	var desloc := Vector3.ZERO
-	if centralizar:
-		desloc = Vector3(-(mn.x + mx.x + 1) * 0.5, -mn.y, -(mn.z + mx.z + 1) * 0.5)
+	return Vector3(-(mn.x + mx.x + 1) * 0.5, -mn.y, -(mn.z + mx.z + 1) * 0.5)
 
+
+## Malha de uma parte (ou de tudo, com filtro ""). Faces entre partes diferentes
+## são mantidas, porque as partes se movem; a AO usa o modelo inteiro.
+func _malha(filtro: String, desloc: Vector3, origem: Vector3) -> ArrayMesh:
+	var malha := ArrayMesh.new()
 	var verts := PackedVector3Array()
 	var normais := PackedVector3Array()
 	var cores := PackedColorArray()
@@ -168,6 +253,8 @@ func construir(centralizar := true) -> ArrayMesh:
 	var indices := PackedInt32Array()
 
 	for p: Vector3i in voxels:
+		if filtro != "" and dono[p] != filtro:
+			continue
 		var dados: Array = voxels[p]
 		var cor: Color = dados[0]
 		var brilho: float = dados[1]
@@ -175,7 +262,8 @@ func construir(centralizar := true) -> ArrayMesh:
 		var base := Color(cor.r * fator, cor.g * fator, cor.b * fator).srgb_to_linear()
 
 		for n in DIRECOES:
-			if voxels.has(p + n):
+			var viz := p + n
+			if voxels.has(viz) and (filtro == "" or dono[viz] == filtro):
 				continue
 			var u: Vector3i
 			var v: Vector3i
@@ -196,7 +284,7 @@ func construir(centralizar := true) -> ArrayMesh:
 				var ao := 0 if (s1 and s2) else 3 - (int(s1) + int(s2) + int(sc))
 				aos.append(ao)
 				var pos := centro + (Vector3(u) * c.x + Vector3(v) * c.y) * 0.5
-				verts.append((pos + desloc) * tamanho)
+				verts.append((pos + desloc) * tamanho - origem)
 				normais.append(Vector3(n))
 				var luz := 1.0 if brilho > 0.0 else AO_CURVA[ao]
 				cores.append(Color(base.r * luz, base.g * luz, base.b * luz))
@@ -215,6 +303,8 @@ func construir(centralizar := true) -> ArrayMesh:
 				else:
 					indices.append_array([i0 + quad[t], i0 + quad[t + 1], i0 + quad[t + 2]])
 
+	if verts.is_empty():
+		return malha
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts

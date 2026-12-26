@@ -303,8 +303,15 @@ func _instanciar(malha: Mesh, pos: Vector3, rot_y_graus: float) -> MeshInstance3
 	return mi
 
 
-func _adicionar(nome: String, pos: Vector3, rot_y: float, rotulo: String, altura: float, dist_foco: float) -> MeshInstance3D:
-	var mi := _instanciar(ModelosVoxel.obter(nome), pos, rot_y)
+func _adicionar(nome: String, pos: Vector3, rot_y: float, rotulo: String, altura: float, dist_foco: float) -> Node3D:
+	var mi: Node3D
+	if CriaturasVoxel.existe(nome):
+		mi = ModelosVoxel.rig(nome)
+		mi.position = pos
+		mi.rotation_degrees.y = rot_y
+		add_child(mi)
+	else:
+		mi = _instanciar(ModelosVoxel.obter(nome), pos, rot_y)
 	if not rotulo.is_empty():
 		_rotulo(rotulo, pos + Vector3(0, altura + 0.35, 0))
 		_focos.append({"nome": rotulo, "pos": pos + Vector3(0, altura * 0.5, 0), "dist": dist_foco})
@@ -499,8 +506,13 @@ func _montar_modelo_solo() -> void:
 	contra.light_color = Color("#9fb8ff")
 	add_child(contra)
 	_bloco(Vector3(0, -0.05, 0), Vector3(4, 0.1, 4), Color("#2a2d35"))
-	var mi := _instanciar(ModelosVoxel.obter(_modelo_solo), Vector3.ZERO, 20.0)
-	var aabb := mi.get_aabb()
+	var aabb := ModelosVoxel.obter(_modelo_solo).get_aabb()
+	if CriaturasVoxel.existe(_modelo_solo):
+		var r := ModelosVoxel.rig(_modelo_solo)
+		r.rotation_degrees.y = 20.0
+		add_child(r)
+	else:
+		_instanciar(ModelosVoxel.obter(_modelo_solo), Vector3.ZERO, 20.0)
 	_pivo = Vector3(0, aabb.size.y * 0.5, 0)
 	_pivo_alvo = _pivo
 	_dist = maxf(aabb.size.length() * 2.2, 2.0)

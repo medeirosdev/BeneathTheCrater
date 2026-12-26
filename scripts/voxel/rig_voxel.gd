@@ -1,0 +1,529 @@
+class_name RigVoxel
+extends Node3D
+## Animação procedural de criaturas voxel montadas por partes.
+##
+## A hierarquia é criada pelo VoxelBuilder.construir_rig():
+##   RigVoxel > Raiz > partes (Node3D no pivô, meta "parte" e "fase") > Malha
+##
+## Nomes de parte reconhecidos:
+##   tronco, cabeca, braco_e, braco_d, perna_e, perna_d, corpo, cauda, foco,
+##   pata_*, tentaculo_*, orbita_*
+## Uso: rig.tocar(RigVoxel.Estado.ATACAR)
+
+enum Locomocao { BIPEDE, ARANHA, FLUTUANTE }
+enum Estado { PARADO, ANDAR, ATACAR, MAGIA, DANO, MORRER }
+## Como a criatura se despedaça ao morrer.
+enum Morte { DESMONTAR, EXPLODIR, DESMORONAR, DESINTEGRAR }
+
+const DURACAO := {
+	Estado.ATACAR: 0.75,
+	Estado.MAGIA: 1.3,
+	Estado.DANO: 0.4,
+}
+## Tempo de "aviso" (tremor e clarão) antes de quebrar, por estilo de morte.
+const PRE_MORTE := {Morte.DESMONTAR: 0.25, Morte.EXPLODIR: 0.4, Morte.DESMORONAR: 0.75, Morte.DESINTEGRAR: 0.5}
+const VIDA_DESTROCOS := 4.0
+const MAX_DESTROCOS := 900
+
+signal acao_terminou(estado: Estado)
+
+@export var locomocao := Locomocao.BIPEDE
+## Multiplica a velocidade de todas as animações (golens < 1).
+@export var velocidade := 1.0
+## Ataca com os dois braços ao mesmo tempo (golens).
+@export var ataque_duplo := false
+@export var cor_magia := Color("#8fe3ff")
+@export var estilo_morte := Morte.DESMONTAR
+## Tamanho de um voxel em metros (preenchido pelo VoxelBuilder).
+@export var tamanho_voxel := 0.1
+
+var andando := false
+var morto := false
+
+var _t := 0.0
+var _acao := -1
+var _p := 0.0
+var _passo := 0.0
+var _flash := 0.0
+var _t_morte := 0.0
+var _fase_morte := 0  # 1 aviso, 2 peças voando, 3 destroços, 4 fim
+var _pecas: Array[Dictionary] = []
+var _destrocos: MultiMeshInstance3D
+var _pedacos: Array[Dictionary] = []
+var _t_destrocos := 0.0
+var _raiz: Node3D
+var _partes: Dictionary = {}
+var _repouso: Dictionary = {}
+var _malhas: Array[MeshInstance3D] = []
+
+
+func _ready() -> void:
+	_raiz = get_node("Raiz")
+	for no in find_children("*", "Node3D", true, false):
+		if no.has_meta("parte"):
+			_partes[no.get_meta("parte")] = no
+			_repouso[no.get_meta("parte")] = no.transform
+		if no is MeshInstance3D:
+			_malhas.append(no)
+	_t = randf() * 10.0
+
+
+func tocar(estado: Estado) -> void:
+	if morto:
+		return
+	match estado:
+		Estado.MORRER:
+			pass
+		Estado.PARADO:
+			andando = false
+		Estado.ANDAR:
+			andando = true
+		_:
+			_acao = estado
+			_p = 0.0
+			if estado == Estado.MAGIA:
+				_emitir_magia()
+
+	if estado == Estado.MORRER:
+		_acao = -1
+		morto = true
+		_t_morte = 0.0
+		_fase_morte = 1
+
+
+## Volta à vida (limpa os destroços e remonta as partes).
+func reviver() -> void:
+	morto = false
+	_fase_morte = 0
+	_acao = -1
+	_p = 0.0
+	if is_instance_valid(_destrocos):
+		_destrocos.queue_free()
+	_destrocos = null
+	_pedacos.clear()
+	for peca in _pecas:
+		var no: Node3D = peca["no"]
+		no.top_level = false
+		no.visible = true
+	_pecas.clear()
+	for nome in _partes:
+		_partes[nome].transform = _repouso[nome]
+		_partes[nome].visible = true
+	_raiz.transform = Transform3D.IDENTITY
+	_raiz.visible = true
+	_aplicar_flash(0.0)
+
+
+func tem_parte(nome: String) -> bool:
+	return _partes.has(nome)
+
+
+# --- Laço ---------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	_t += delta * velocidade
+	_passo = move_toward(_passo, 1.0 if andando and not morto else 0.0, delta * 4.0)
+	if morto:
+		_processar_morte(delta)
+		return
+	if _acao != -1:
+		_p = minf(_p + delta * velocidade / DURACAO[_acao], 1.0)
+		if _p >= 1.0:
+			var fim: int = _acao
+			_acao = -1
+			_p = 0.0
+			acao_terminou.emit(fim)
+
+	for nome in _partes:
+		_partes[nome].transform = _repouso[nome]
+	_raiz.transform = Transform3D.IDENTITY
+
+	match locomocao:
+		Locomocao.BIPEDE: _bipede()
+		Locomocao.ARANHA: _aranha()
+		Locomocao.FLUTUANTE: _flutuante()
+	_extras()
+	match _acao:
+		Estado.ATACAR: _atacar(_p)
+		Estado.MAGIA: _magia(_p)
+		Estado.DANO: _dano(_p)
+	_aplicar_flash((1.0 - _p) * 0.8 if _acao == Estado.DANO else 0.0)
+
+
+# --- Locomoção ----------------------------------------------------------------
+
+func _bipede() -> void:
+	var c := _t * 7.0
+	var a := _passo
+	var respira := sin(_t * 2.0)
+	_rot("perna_e", Vector3.RIGHT, sin(c) * 0.7 * a)
+	_rot("perna_d", Vector3.RIGHT, -sin(c) * 0.7 * a)
+	_rot("braco_e", Vector3.RIGHT, -sin(c) * 0.6 * a + respira * 0.05)
+	_rot("braco_d", Vector3.RIGHT, sin(c) * 0.6 * a - respira * 0.05)
+	_mover("tronco", Vector3(0, absf(sin(c)) * 0.035 * a + respira * 0.008, 0))
+	_rot("tronco", Vector3.UP, sin(c) * 0.08 * a)
+	_rot("cabeca", Vector3.RIGHT, sin(_t * 1.7) * 0.04)
+	_rot("cabeca", Vector3.UP, sin(_t * 0.6) * 0.15 * (1.0 - a))
+
+
+func _aranha() -> void:
+	var c := _t * 9.0
+	for nome: String in _partes:
+		if not nome.begins_with("pata_"):
+			continue
+		var f: float = _partes[nome].get_meta("fase", 0.0)
+		var lado := signf(_repouso[nome].origin.x)
+		_rot(nome, Vector3.UP, sin(c + f) * 0.35 * _passo + sin(_t * 3.0 + f) * 0.04)
+		_rot(nome, Vector3.BACK, lado * maxf(0.0, cos(c + f)) * 0.4 * _passo)
+	_mover("corpo", Vector3(0, sin(c * 2.0) * 0.015 * _passo + sin(_t * 2.0) * 0.01, 0))
+
+
+func _flutuante() -> void:
+	_raiz.position.y += sin(_t * 2.0) * 0.08
+	var principal := "tronco" if _partes.has("tronco") else "corpo"
+	_rot(principal, Vector3.UP, sin(_t * 0.7) * 0.15)
+	_rot(principal, Vector3.RIGHT, 0.15 * _passo)
+	_rot("braco_e", Vector3.RIGHT, sin(_t * 1.6) * 0.15 - 0.2 * _passo)
+	_rot("braco_d", Vector3.RIGHT, sin(_t * 1.6 + 1.5) * 0.15 - 0.2 * _passo)
+	_rot("cabeca", Vector3.RIGHT, sin(_t * 1.3) * 0.06)
+
+
+## Partes que se movem do mesmo jeito em qualquer criatura.
+func _extras() -> void:
+	for nome: String in _partes:
+		var f: float = _partes[nome].get_meta("fase", 0.0)
+		if nome.begins_with("tentaculo_"):
+			_rot(nome, Vector3.RIGHT, sin(_t * 2.4 + f) * 0.35)
+			_rot(nome, Vector3.BACK, cos(_t * 1.9 + f) * 0.25)
+		elif nome.begins_with("orbita_"):
+			_rot(nome, Vector3.UP, _t * 1.6 + f)
+	_rot("cauda", Vector3.RIGHT, sin(_t * 2.5) * 0.2 + 0.3 * _passo)
+	_rot("cauda", Vector3.BACK, sin(_t * 1.7) * 0.15)
+	_rot("foco", Vector3.UP, _t * 1.2)
+
+
+# --- Ações --------------------------------------------------------------------
+
+func _atacar(p: float) -> void:
+	var investida := sin(clampf((p - 0.4) / 0.6, 0.0, 1.0) * PI)
+	if _partes.has("braco_d"):
+		var ang: float
+		if p < 0.45:
+			ang = lerpf(0.0, -2.6, ease(p / 0.45, 0.5))
+		elif p < 0.6:
+			ang = lerpf(-2.6, -0.5, (p - 0.45) / 0.15)
+		else:
+			ang = lerpf(-0.5, 0.0, (p - 0.6) / 0.4)
+		_rot("braco_d", Vector3.RIGHT, ang)
+		if ataque_duplo:
+			_rot("braco_e", Vector3.RIGHT, ang)
+		_rot("tronco", Vector3.RIGHT, investida * 0.25)
+		_raiz.position.z += investida * 0.15
+	else:
+		# Sem braços: empina e dá o bote (aranhas, olhos, insetos).
+		var empina := sin(clampf(p / 0.45, 0.0, 1.0) * PI * 0.5) * (1.0 - investida)
+		var principal := "corpo" if _partes.has("corpo") else "tronco"
+		_rot(principal, Vector3.RIGHT, -0.5 * empina + 0.2 * investida)
+		for nome: String in ["pata_0", "pata_1"]:
+			_rot(nome, Vector3.RIGHT, -1.0 * empina + 0.4 * investida)
+		_raiz.position.z += investida * 0.3
+		_raiz.scale = Vector3.ONE * (1.0 + 0.08 * investida)
+
+
+func _magia(p: float) -> void:
+	var k := sin(p * PI)
+	_rot("braco_e", Vector3.RIGHT, -2.3 * k)
+	_rot("braco_d", Vector3.RIGHT, -2.3 * k)
+	_rot("cabeca", Vector3.RIGHT, -0.25 * k)
+	_raiz.position.y += 0.12 * k
+	for nome: String in _partes:
+		if nome.begins_with("orbita_"):
+			_rot(nome, Vector3.UP, k * 4.0)
+
+
+func _dano(p: float) -> void:
+	var k := sin(p * PI)
+	var principal := "tronco" if _partes.has("tronco") else "corpo"
+	_rot(principal, Vector3.RIGHT, -0.35 * k)
+	_rot("cabeca", Vector3.RIGHT, -0.3 * k)
+	_raiz.position.z -= 0.1 * k
+
+
+# --- Morte -------------------------------------------------------------------
+
+func _processar_morte(delta: float) -> void:
+	_t_morte += delta
+	match _fase_morte:
+		1:
+			var pre: float = PRE_MORTE[estilo_morte]
+			var k := clampf(_t_morte / pre, 0.0, 1.0)
+			_aplicar_flash(0.25 + 0.25 * sin(_t_morte * 45.0))
+			var tremor := 0.02 + 0.04 * k
+			_raiz.position = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)) * tremor
+			match estilo_morte:
+				Morte.EXPLODIR:
+					_raiz.scale = Vector3.ONE * (1.0 + 0.2 * k * k)
+				Morte.DESINTEGRAR:
+					_raiz.scale = Vector3.ONE * (1.0 - 0.15 * k)
+					_raiz.position.y += 0.15 * k
+			if _t_morte >= pre:
+				_aplicar_flash(0.0)
+				_explosao_de_luz()
+				if estilo_morte == Morte.DESMONTAR:
+					_soltar_pecas()
+					_fase_morte = 2
+				else:
+					_quebrar()
+				_t_morte = 0.0
+		2:
+			_simular_pecas(delta)
+			if _t_morte >= 0.8:
+				_quebrar()
+		3:
+			_simular_destrocos(delta)
+
+
+## As partes se soltam e voam como peças inteiras (cabeça, braços, saco...).
+func _soltar_pecas() -> void:
+	var centro := _centro()
+	for nome: String in _partes:
+		var no: Node3D = _partes[nome]
+		if no.get_meta("voxels_pos", PackedVector3Array()).is_empty():
+			continue
+		var xf := no.global_transform
+		no.top_level = true
+		no.global_transform = xf
+		var dir := (xf.origin - centro)
+		dir.y = 0.0
+		dir = dir.normalized() if dir.length() > 0.01 else Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
+		_pecas.append({
+			"no": no,
+			"vel": dir * randf_range(1.0, 2.5) + Vector3(0, randf_range(2.0, 4.0), 0),
+			"giro": Vector3(randf_range(-8, 8), randf_range(-8, 8), randf_range(-8, 8)),
+		})
+
+
+func _simular_pecas(delta: float) -> void:
+	var chao := global_position.y
+	for peca in _pecas:
+		var no: Node3D = peca["no"]
+		var vel: Vector3 = peca["vel"]
+		vel.y -= 9.8 * delta
+		var pos := no.global_position + vel * delta
+		if pos.y < chao + 0.1:
+			pos.y = chao + 0.1
+			vel = Vector3(vel.x * 0.6, -vel.y * 0.35, vel.z * 0.6)
+		peca["vel"] = vel
+		var giro: Vector3 = peca["giro"]
+		no.global_basis = (no.global_basis * Basis.from_euler(giro * delta)).orthonormalized()
+		no.global_position = pos
+
+
+## Troca o modelo por voxels soltos que voam, quicam e somem.
+func _quebrar() -> void:
+	var itens: Array = []
+	for nome: String in _partes:
+		var no: Node3D = _partes[nome]
+		var posicoes: PackedVector3Array = no.get_meta("voxels_pos", PackedVector3Array())
+		var cores: PackedColorArray = no.get_meta("voxels_cor", PackedColorArray())
+		var xf := no.global_transform
+		for i in posicoes.size():
+			itens.append([xf * posicoes[i], cores[i]])
+		no.visible = false
+	_raiz.visible = false
+
+	var tamanho := tamanho_voxel
+	if itens.size() > MAX_DESTROCOS or estilo_morte == Morte.DESMORONAR:
+		var grupos := {}
+		for item in itens:
+			var chave := Vector3i((item[0] as Vector3 / (tamanho * 2.0)).floor())
+			if not grupos.has(chave):
+				grupos[chave] = item
+		itens = grupos.values()
+		tamanho *= 2.0
+
+	var centro := Vector3.ZERO
+	for item in itens:
+		centro += item[0]
+	centro /= maxf(itens.size(), 1)
+
+	var forca: float = {Morte.DESMONTAR: 1.8, Morte.EXPLODIR: 4.5, Morte.DESMORONAR: 0.8, Morte.DESINTEGRAR: 0.6}[estilo_morte]
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	mm.use_custom_data = true
+	var cubo := BoxMesh.new()
+	cubo.size = Vector3.ONE * tamanho
+	mm.mesh = cubo
+	mm.instance_count = itens.size()
+	_pedacos.clear()
+	for i in itens.size():
+		var pos: Vector3 = itens[i][0]
+		var cor: Color = itens[i][1]
+		var dir := (pos - centro).normalized() + Vector3(randf_range(-0.4, 0.4), randf_range(0.3, 0.9), randf_range(-0.4, 0.4))
+		_pedacos.append({
+			"pos": pos,
+			"vel": dir * randf_range(0.4, 1.0) * forca,
+			"rot": Vector3.ZERO,
+			"giro": Vector3(randf_range(-12, 12), randf_range(-12, 12), randf_range(-12, 12)),
+			"brilho": cor.a,
+		})
+		mm.set_instance_color(i, Color(cor.r, cor.g, cor.b))
+		mm.set_instance_custom_data(i, Color(cor.a, 0, 0, 0))
+		mm.set_instance_transform(i, Transform3D(Basis(), pos))
+
+	_destrocos = MultiMeshInstance3D.new()
+	_destrocos.multimesh = mm
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/destrocos.gdshader")
+	_destrocos.material_override = mat
+	add_child(_destrocos)
+	_destrocos.top_level = true
+	_destrocos.global_transform = Transform3D.IDENTITY
+
+	_faiscas(centro, cor_magia, 60)
+	if estilo_morte == Morte.DESMORONAR:
+		_faiscas(centro, Color("#8a8f99"), 40, 0.0)
+	_t_destrocos = 0.0
+	_fase_morte = 3
+
+
+func _simular_destrocos(delta: float) -> void:
+	_t_destrocos += delta
+	var chao := global_position.y
+	var sobe := estilo_morte == Morte.DESINTEGRAR
+	var gravidade := -1.2 if sobe else 9.8
+	var vida := 2.2 if sobe else VIDA_DESTROCOS
+	var some := clampf((_t_destrocos - (vida - 1.2)) / 1.2, 0.0, 1.0)
+	var escala := 1.0 - some
+	var mm := _destrocos.multimesh
+	for i in _pedacos.size():
+		var d: Dictionary = _pedacos[i]
+		var vel: Vector3 = d["vel"]
+		vel.y -= gravidade * delta
+		var pos: Vector3 = d["pos"] + vel * delta
+		var giro: Vector3 = d["giro"]
+		if not sobe and pos.y < chao + tamanho_voxel * 0.5:
+			pos.y = chao + tamanho_voxel * 0.5
+			vel = Vector3(vel.x * 0.6, -vel.y * 0.3, vel.z * 0.6)
+			giro *= 0.6
+			d["giro"] = giro
+		if sobe:
+			vel *= 1.0 - delta * 0.8
+		d["vel"] = vel
+		d["pos"] = pos
+		d["rot"] = (d["rot"] as Vector3) + giro * delta
+		mm.set_instance_transform(i, Transform3D(Basis.from_euler(d["rot"]).scaled(Vector3.ONE * escala), pos))
+		if sobe:
+			mm.set_instance_custom_data(i, Color(maxf(d["brilho"], 1.0) * (1.0 - some * 0.5), 0, 0, 0))
+	if _t_destrocos >= vida:
+		_destrocos.queue_free()
+		_destrocos = null
+		_fase_morte = 4
+		acao_terminou.emit(Estado.MORRER)
+
+
+func _centro() -> Vector3:
+	return global_position + Vector3(0, 0.8, 0)
+
+
+func _explosao_de_luz() -> void:
+	var luz := OmniLight3D.new()
+	luz.light_color = cor_magia
+	luz.omni_range = 6.0
+	add_child(luz)
+	luz.top_level = true
+	luz.global_position = _centro()
+	var tw := luz.create_tween()
+	tw.tween_property(luz, "light_energy", 6.0, 0.06).from(0.0)
+	tw.tween_property(luz, "light_energy", 0.0, 0.7)
+	tw.tween_callback(luz.queue_free)
+
+
+func _faiscas(pos: Vector3, cor: Color, quantidade: int, energia := 6.0) -> void:
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.9
+	p.amount = quantidade
+	p.lifetime = 1.2
+	var cubo := BoxMesh.new()
+	cubo.size = Vector3.ONE * 0.05
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = cor
+	if energia > 0.0:
+		mat.emission_enabled = true
+		mat.emission = cor
+		mat.emission_energy_multiplier = energia
+	cubo.material = mat
+	p.mesh = cubo
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.3
+	p.spread = 180.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 3.0
+	p.gravity = Vector3(0, -2.0, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.4
+	add_child(p)
+	p.top_level = true
+	p.global_position = pos
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+
+# --- Ajudantes ----------------------------------------------------------------
+
+func _rot(nome: String, eixo: Vector3, ang: float) -> void:
+	if ang != 0.0 and _partes.has(nome):
+		_partes[nome].rotate_object_local(eixo, ang)
+
+
+func _mover(nome: String, desloc: Vector3) -> void:
+	if _partes.has(nome):
+		_partes[nome].position += desloc
+
+
+func _aplicar_flash(valor: float) -> void:
+	if is_equal_approx(valor, _flash):
+		return
+	_flash = valor
+	for m in _malhas:
+		m.set_instance_shader_parameter("flash", valor)
+
+
+func _emitir_magia() -> void:
+	var alvo: Node3D = _partes.get("foco", _partes.get("cabeca", _raiz))
+	var p := CPUParticles3D.new()
+	p.one_shot = true
+	p.explosiveness = 0.5
+	p.amount = 48
+	p.lifetime = 1.1
+	var cubo := BoxMesh.new()
+	cubo.size = Vector3.ONE * 0.05
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = cor_magia
+	mat.emission_enabled = true
+	mat.emission = cor_magia
+	mat.emission_energy_multiplier = 6.0
+	cubo.material = mat
+	p.mesh = cubo
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.15
+	p.spread = 180.0
+	p.initial_velocity_min = 0.6
+	p.initial_velocity_max = 1.8
+	p.gravity = Vector3(0, 0.6, 0)
+	p.scale_amount_min = 0.5
+	p.scale_amount_max = 1.3
+	alvo.add_child(p)
+	p.emitting = true
+	p.finished.connect(p.queue_free)
+
+	var luz := OmniLight3D.new()
+	luz.light_color = cor_magia
+	luz.omni_range = 4.0
+	alvo.add_child(luz)
+	var tw := luz.create_tween()
+	tw.tween_property(luz, "light_energy", 4.0, 0.25).from(0.0)
+	tw.tween_property(luz, "light_energy", 0.0, 0.9)
+	tw.tween_callback(luz.queue_free)

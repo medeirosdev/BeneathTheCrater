@@ -473,11 +473,80 @@ def gerar_ambiente():
     salvar("musica_combate", laco(c, int(cauda * SR)), 0.6, cortar=False)
 
 
+# --- Arco, lascas e aniquilação ---------------------------------------------------
+
+def rangido(dur, taxa0, taxa1, f=900, peso=1.0):
+    """Madeira rangendo: grãos curtos de ruído ressonante, cada vez mais rápidos."""
+    x = np.zeros(int(dur * SR))
+    tpos = 0.0
+    while tpos < dur - 0.03:
+        k = tpos / dur
+        taxa = taxa0 + (taxa1 - taxa0) * k
+        g = passa(ruido(0.025), "bandpass", [f * (0.8 + 0.5 * k), f * (1.6 + 0.8 * k)]) * np.exp(-160 * t_(0.025))
+        i0 = int(tpos * SR)
+        x[i0:i0 + len(g)] += g[:len(x) - i0] * (0.4 + 0.6 * k) * peso
+        tpos += 1.0 / taxa * rng.uniform(0.7, 1.3)
+    return x
+
+
+def gerar_arco():
+    # puxar: rangido que acelera + corda esticando (tom que sobe)
+    dur = 1.0
+    t = t_(dur)
+    corda = passa(tom(70, dur, "saw", 150), "lowpass", 600) * np.clip(t / dur, 0, 1) ** 1.5 * 0.35
+    salvar("arco_puxar", mix(rangido(dur, 18, 70, 700), corda, passa(ruido(dur), "bandpass", [200, 900]) * 0.05), 0.6)
+    # tensão: tremor da madeira no limite (tocado em loop enquanto segura)
+    dur = 0.5
+    t = t_(dur)
+    trem = passa(tom(95, dur, "saw", 90), "lowpass", 500) * (0.6 + 0.4 * np.sin(2 * np.pi * 23 * t)) * 0.3
+    salvar("arco_tensao", mix(rangido(dur, 50, 80, 1100, 0.8), trem), 0.5)
+    # soltar: estalo da corda (twang grave que cai) + chiado da flecha
+    dur = 0.7
+    t = t_(dur)
+    twang = mix(tom(220, dur, "saw", 120) * np.exp(-9 * t), tom(440, dur, "sin", 260) * np.exp(-14 * t) * 0.5)
+    twang = passa(twang, "lowpass", 2200)
+    estalo = passa(ruido(0.05), "highpass", 1800) * np.exp(-120 * t_(0.05)) * 1.2
+    salvar("arco_soltar", reverb(mix(twang * 0.8, estalo, whoosh(0.35, 1200, 5000) * 0.6), 0.8, 0.15), 0.85)
+    # soltar fraco: corda frouxa
+    salvar("arco_fraco", passa(mix(tom(150, 0.3, "saw", 110) * np.exp(-16 * t_(0.3)), whoosh(0.2, 600, 1800) * 0.3), "lowpass", 1200), 0.5)
+    # flecha cravando: pancada seca + madeira vibrando
+    dur = 0.5
+    t = t_(dur)
+    thunk = mix(tom(160, dur, "sin", 70) * np.exp(-30 * t) * 1.2, passa(ruido(dur), "bandpass", [600, 3000]) * np.exp(-50 * t),
+                tom(330, dur, "tri", 300) * np.exp(-12 * t) * (1 + np.sin(2 * np.pi * 38 * t)) * 0.15)
+    salvar("flecha_crava", saturar(thunk, 2.0), 0.8)
+    # lasca arrancada: estalo crocante (pedaço do corpo voando)
+    for i in range(3):
+        dur = 0.35
+        t = t_(dur)
+        croc = np.zeros(int(dur * SR))
+        for k in range(5 + i):
+            g = passa(ruido(0.02), "bandpass", [900 + 300 * i, 5000]) * np.exp(-200 * t_(0.02))
+            i0 = int(rng.uniform(0, 0.09) * SR)
+            croc[i0:i0 + len(g)] += g * rng.uniform(0.5, 1.0)
+        salvar(f"arrancar_{i+1}", mix(croc, impacto(0.7, i) * 0.5), 0.8)
+    # aniquilar: sucção curta + explosão enorme + chuva de cristais
+    suga = varredura(ruido(0.18), 400, 6000) * np.linspace(0, 1, int(0.18 * SR)) ** 2 * 0.6
+    boom = mix(passa(marrom(2.2), "lowpass", 180) * env(2.2, 0.002, 2.2, 2.5) * 1.6, impacto(2.4),
+               passa(ruido(1.2), "bandpass", [500, 4000]) * env(1.2, 0.002, 1.2, 4) * 0.7,
+               tom(48, 2.0, "sin", 30) * env(2.0, 0.005, 2.0, 2.2) * 0.9)
+    cacos = np.zeros(int(1.6 * SR))
+    for k in range(26):
+        s = sino([rng.uniform(2500, 6000)], 0.3, [18]) * rng.uniform(0.1, 0.35)
+        i0 = int(rng.uniform(0.0, 1.1) * SR)
+        cacos[i0:i0 + len(s)] += s[:len(cacos) - i0]
+    salvar("aniquilar", reverb(mix(suga, atraso(saturar(boom, 2.2), 0.16), atraso(cacos, 0.2)), 2.6, 0.35), 0.95)
+    # sem fôlego: arfada curta
+    dur = 0.45
+    ar = passa(ruido(dur), "bandpass", [500, 1800]) * env(dur, 0.06, dur, 3) * (1 + 0.5 * np.sin(2 * np.pi * 6 * t_(dur)))
+    salvar("sem_folego", ar, 0.45)
+
+
 def main():
     os.makedirs(RAIZ, exist_ok=True)
     so = set(sys.argv[1:])
     etapas = [("combate", gerar_combate), ("inimigos", gerar_inimigos), ("elementos", gerar_elementos),
-              ("mundo", gerar_mundo), ("ambiente", gerar_ambiente)]
+              ("mundo", gerar_mundo), ("ambiente", gerar_ambiente), ("arco", gerar_arco)]
     for nome, f in etapas:
         if so and nome not in so:
             continue

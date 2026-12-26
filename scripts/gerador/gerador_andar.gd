@@ -15,7 +15,7 @@ const OPOSTA := {"n": "s", "s": "n", "l": "o", "o": "l"}
 ## Tipos de sala: tamanho (min/max em peças de 2 m), inimigos possíveis e textos.
 const TIPOS := {
 	"entrada": {
-		"titulo": "Poço de Descida", "larg": [5, 6], "prof": [5, 5], "inimigos": [],
+		"titulo": "Poço de Descida", "larg": [6, 8], "prof": [6, 6], "inimigos": [],
 		"textos": [
 			"A corda balança lá em cima. A luz do céu mal chega até aqui.",
 			"Marcas de botas antigas no gelo. Outros desceram antes de você.",
@@ -23,7 +23,7 @@ const TIPOS := {
 		],
 	},
 	"salao": {
-		"titulo": "Salão dos Pilares", "larg": [7, 10], "prof": [6, 8],
+		"titulo": "Salão dos Pilares", "larg": [9, 13], "prof": [8, 10],
 		"inimigos": ["goblin_catador", "goblin_xama", "goblin_catador", "sentinela_selada", "mago_gelo"],
 		"textos": [
 			"Pilares sustentam um teto que você não consegue ver.",
@@ -32,7 +32,7 @@ const TIPOS := {
 		],
 	},
 	"cripta": {
-		"titulo": "Cripta Congelada", "larg": [6, 8], "prof": [6, 8],
+		"titulo": "Cripta Congelada", "larg": [8, 10], "prof": [8, 10],
 		"inimigos": ["eco_perdido", "explorador_caido", "eco_perdido"],
 		"textos": [
 			"Sarcófagos com o selo dos vigias. Alguns estão abertos por dentro.",
@@ -41,7 +41,7 @@ const TIPOS := {
 		],
 	},
 	"lago": {
-		"titulo": "Salão Alagado", "larg": [7, 9], "prof": [6, 8],
+		"titulo": "Salão Alagado", "larg": [9, 12], "prof": [8, 10],
 		"inimigos": ["aranha_cristal", "rastejador_gelo", "rastejador_gelo"],
 		"textos": [
 			"A água aqui não congela. Algo lá embaixo mantém ela morna.",
@@ -50,7 +50,7 @@ const TIPOS := {
 		],
 	},
 	"cristais": {
-		"titulo": "Caverna de Cristal", "larg": [6, 9], "prof": [6, 8],
+		"titulo": "Caverna de Cristal", "larg": [8, 12], "prof": [8, 10],
 		"inimigos": ["aranha_cristal", "golem_gelo", "rastejador_gelo"],
 		"textos": [
 			"Os cristais zumbem baixinho quando você se aproxima.",
@@ -59,7 +59,7 @@ const TIPOS := {
 		],
 	},
 	"ponte": {
-		"titulo": "Ponte sobre o Abismo", "larg": [7, 9], "prof": [6, 8],
+		"titulo": "Ponte sobre o Abismo", "larg": [9, 12], "prof": [8, 10],
 		"inimigos": ["olho_abismo", "acolito_meteoro"],
 		"textos": [
 			"Lá embaixo, uma luz vermelha respira devagar.",
@@ -68,7 +68,7 @@ const TIPOS := {
 		],
 	},
 	"corredor": {
-		"titulo": "Galeria das Lâminas", "larg": [10, 13], "prof": [4, 5],
+		"titulo": "Galeria das Lâminas", "larg": [13, 17], "prof": [5, 6],
 		"inimigos": ["goblin_catador", "sentinela_selada", "rastejador_gelo", "goblin_xama"],
 		"textos": [
 			"Um corredor comprido. O chão tem frestas demais para ser só chão.",
@@ -77,7 +77,7 @@ const TIPOS := {
 		],
 	},
 	"arena": {
-		"titulo": "Arena dos Vigias", "larg": [9, 11], "prof": [8, 9],
+		"titulo": "Arena dos Vigias", "larg": [12, 14], "prof": [10, 12],
 		"inimigos": ["goblin_catador", "explorador_caido", "sentinela_selada", "goblin_xama", "mago_gelo", "aranha_cristal"],
 		"textos": [
 			"Arquibancadas de pedra em volta. Ninguém assiste. Ainda.",
@@ -86,7 +86,7 @@ const TIPOS := {
 		],
 	},
 	"tesouro": {
-		"titulo": "Cofre Selado", "larg": [5, 6], "prof": [5, 6],
+		"titulo": "Cofre Selado", "larg": [6, 8], "prof": [6, 8],
 		"inimigos": ["sentinela_selada", "eco_perdido"],
 		"textos": [
 			"Baús. Muitos baús. E nenhum guarda à vista. Isso é pior.",
@@ -94,7 +94,7 @@ const TIPOS := {
 		],
 	},
 	"forja": {
-		"titulo": "Forja Soterrada", "larg": [7, 9], "prof": [6, 8],
+		"titulo": "Forja Soterrada", "larg": [9, 12], "prof": [8, 10],
 		"inimigos": ["golem_meteorito", "goblin_catador", "acolito_meteoro", "goblin_xama"],
 		"textos": [
 			"Canais de rocha derretida cortam o chão. O ar treme de calor.",
@@ -102,15 +102,22 @@ const TIPOS := {
 			"O gelo não chega aqui. Nada de bom chega aqui.",
 		],
 	},
+	"secreta": {
+		"titulo": "Câmara Esquecida", "larg": [5, 6], "prof": [5, 5], "inimigos": [],
+		"textos": [
+			"Ninguém entra aqui há séculos. O ar tem gosto de poeira e ouro.",
+			"Uma sala murada por dentro. Alguém escondeu algo e nunca voltou.",
+		],
+	},
 	"acampamento": {
-		"titulo": "Acampamento", "larg": [5, 6], "prof": [5, 5], "inimigos": [],
+		"titulo": "Acampamento", "larg": [6, 8], "prof": [6, 6], "inimigos": [],
 		"textos": [
 			"Uma fogueira. Um rosto conhecido. Por um momento, o mundo pode esperar.",
 			"O mercador conta moedas sem olhar para você.",
 		],
 	},
 	"escada": {
-		"titulo": "Câmara do Selo", "larg": [7, 8], "prof": [6, 7],
+		"titulo": "Câmara do Selo", "larg": [9, 10], "prof": [8, 9],
 		"inimigos": ["golem_meteorito"],
 		"textos": [
 			"A porta selada pulsa. O próximo andar está do outro lado.",
@@ -174,9 +181,11 @@ static func gerar(seed: int, numero: int = 1) -> Dictionary:
 			var tipos: Array = bioma["salas"]
 			tipo = tipos[rng.randi() % tipos.size()]
 		_preencher(s, tipo, rng, seed, numero)
+	_extras(salas, por_celula, rng, seed, numero, bioma)
 	_espalhar_itens(salas, seed, numero)
+	var patrulhas := _patrulhas(salas, rng, numero, bioma)
 
-	return {"seed": seed, "numero": numero, "salas": salas, "inicio": 0, "escada": escada,
+	return {"patrulhas": patrulhas, "elevadores": [],"seed": seed, "numero": numero, "salas": salas, "inicio": 0, "escada": escada,
 		"bioma": bioma["id"], "nome": bioma["nome"]}
 
 
@@ -192,7 +201,85 @@ const ESSENCIAS_POR_TIPO := {
 	"arena": ["fragmento_meteoro", "lagrima_abismo", "brasa_viva"],
 	"tesouro": ["lagrima_abismo", "cristal_gelo", "brasa_viva"],
 	"forja": ["brasa_viva", "brasa_viva", "fragmento_meteoro"],
+	"secreta": ["lagrima_abismo", "fragmento_meteoro", "brasa_viva", "cristal_gelo"],
 }
+
+
+const COMUNS := ["salao", "cripta", "lago", "cristais", "ponte", "arena", "forja", "corredor"]
+
+
+## Salas secretas, eventos, escuridão, gelo fino e elevador.
+static func _extras(salas: Array[Dictionary], por_celula: Dictionary, rng: RandomNumberGenerator, seed: int, numero: int, bioma: Dictionary) -> void:
+	# salas secretas atrás de paredes rachadas (só nas paredes altas: norte/oeste)
+	var n_secretas := 1 + (1 if numero >= 3 else 0)
+	var tentativas := 0
+	while n_secretas > 0 and tentativas < 60:
+		tentativas += 1
+		var a: Dictionary = salas[rng.randi() % salas.size()]
+		if a["tipo"] in ["entrada", "escada", "acampamento", "secreta"]:
+			continue
+		var dir: String = ["n", "o"][rng.randi() % 2]
+		if a["portas"][dir] != -1:
+			continue
+		var cel: Vector2i = a["grade"] + DIRECOES[dir]
+		if por_celula.has(cel):
+			continue
+		var b := _nova_sala(salas.size(), cel)
+		salas.append(b)
+		por_celula[cel] = b["id"]
+		_ligar(a, b, dir)
+		_preencher(b, "secreta", rng, seed, numero)
+		a["secretas"] = {dir: true}
+		b["secretas"] = {OPOSTA[dir]: true}
+		b["segredo"] = true
+		b["baus"].append({"aberto": false, "bonus": 3})
+		n_secretas -= 1
+	# eventos (no máximo 2 por andar)
+	var eventos := 0
+	for s in salas:
+		if s["tipo"] in COMUNS and eventos < 2 and rng.randf() < 0.22:
+			s["evento"] = ["altar", "fonte", "prisioneiro"][rng.randi() % 3]
+			eventos += 1
+	# escuridão (mais comum quanto mais fundo)
+	for s in salas:
+		if s["tipo"] in COMUNS and rng.randf() < 0.08 + 0.06 * (numero - 1):
+			s["escuro"] = true
+	# gelo fino: só onde há gelo
+	if bioma["id"] in ["gelo", "cristal"]:
+		for s in salas:
+			if s["tipo"] in ["salao", "cripta", "cristais", "arena", "corredor", "lago"] and rng.randf() < 0.28:
+				s["gelo_fino"] = rng.randi_range(2, 5)
+	# elevador: na sala comum mais longe do acampamento
+	var camp := -1
+	for s in salas:
+		if s["tipo"] == "acampamento":
+			camp = s["id"]
+	if camp >= 0:
+		var dist := _distancias(salas, camp)
+		var longe := -1
+		for s in salas:
+			if s["tipo"] in COMUNS and dist.has(s["id"]) and (longe == -1 or dist[s["id"]] > dist[longe]):
+				longe = s["id"]
+		if longe >= 0:
+			salas[longe]["elevador"] = true
+			salas[camp]["elevador"] = true
+
+
+## Patrulhas: grupos que andam de sala em sala (com lanternas).
+static func _patrulhas(salas: Array[Dictionary], rng: RandomNumberGenerator, numero: int, bioma: Dictionary) -> Array:
+	var lista: Array = []
+	var pool: Array = ["goblin_catador", "sentinela_selada", "goblin_catador", "explorador_caido"]
+	pool.append_array(bioma["inimigos"])
+	var possiveis := salas.filter(func(s): return s["tipo"] in COMUNS)
+	for i in 1 + (1 if numero >= 3 else 0):
+		if possiveis.is_empty():
+			break
+		var s: Dictionary = possiveis[rng.randi() % possiveis.size()]
+		var nomes: Array = []
+		for k in rng.randi_range(2, 3):
+			nomes.append(pool[rng.randi() % pool.size()])
+		lista.append({"sala": s["id"], "nomes": nomes, "t": rng.randf_range(18.0, 30.0)})
+	return lista
 
 
 ## Itens no chão e baús (RNG próprio: não mexe no resto do layout).
@@ -217,6 +304,13 @@ static func _espalhar_itens(salas: Array[Dictionary], seed: int, numero: int) ->
 				s["baus"].append({"aberto": false, "bonus": 1})
 		elif rng.randf() < 0.3:
 			s["baus"].append({"aberto": false, "bonus": 1})
+	# mímicos: baús que mordem (mais comuns no cofre; nunca na câmara do selo)
+	for s in salas:
+		if s["tipo"] == "escada":
+			continue
+		for b: Dictionary in s["baus"]:
+			if rng.randf() < (0.35 if s["tipo"] == "tesouro" else 0.1):
+				b["mimico"] = true
 	var total := 0
 	for s in salas:
 		total += s["itens"].size()
@@ -283,7 +377,12 @@ static func _preencher(s: Dictionary, tipo: String, rng: RandomNumberGenerator, 
 			"tesouro": qtd = mini(qtd, 2)
 		qtd = clampi(qtd, 1, 7)
 		for i in qtd:
-			s["inimigos"].append(possiveis[rng.randi() % possiveis.size()] if not (tipo == "escada" and i == 0) else possiveis[0])
+			if tipo == "escada":
+				# o chefe do bioma guarda o selo (índice 0); a partir do 3º andar, com um guarda
+				var guardas: Array = bioma["inimigos"] if not bioma["inimigos"].is_empty() else possiveis
+				s["inimigos"].append(bioma["chefe"] if i == 0 else guardas[rng.randi() % guardas.size()])
+			else:
+				s["inimigos"].append(possiveis[rng.randi() % possiveis.size()])
 	s["elite"] = tipo == "arena"
 	# armadilhas: muitas em galerias e cofres, algumas no resto
 	var n_arm := 0

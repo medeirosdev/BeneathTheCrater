@@ -6,6 +6,8 @@ extends RefCounted
 ## Quando o explorador morre, tudo fica com o corpo.
 
 const MAX_ESPACOS := 12
+## Espaços do cinto (consumíveis, teclas 1..3).
+const CINTO := 3
 
 const ELEMENTOS := {
 	"fogo": {"nome": "Fogo", "cor": Color("#ff7a1f"), "efeito": "queimam"},
@@ -24,6 +26,8 @@ const COMBOS := {
 
 ## Armas e essências dentro da bolsa.
 var itens: Array[Dictionary] = []
+## Consumíveis no cinto (iguais se empilham somando as cargas).
+var cinto: Array[Dictionary] = []
 ## Equipamento: "bolsa", "capacete", "amuleto" e "bolso" (uma arma de reserva
 ## para quando a bolsa é arremessada). Dictionary vazio = nada.
 ## Stats somados da árvore passiva do explorador (entram em stat()).
@@ -64,6 +68,29 @@ func equipar(item: Dictionary) -> Dictionary:
 	return {"antigo": antigo, "sobra": sobra}
 
 
+## Guarda um consumível no cinto (empilha se já houver um igual).
+func guardar_cinto(item: Dictionary) -> bool:
+	for c in cinto:
+		if c["base"] == item["base"]:
+			c["cargas"] = int(c["cargas"]) + int(item.get("cargas", 1))
+			return true
+	if cinto.size() >= CINTO:
+		return false
+	cinto.append(item)
+	return true
+
+
+## Gasta uma carga do espaço `i`; devolve o item (vazio se não havia).
+func gastar_cinto(i: int) -> Dictionary:
+	if i < 0 or i >= cinto.size():
+		return {}
+	var it: Dictionary = cinto[i]
+	it["cargas"] = int(it["cargas"]) - 1
+	if it["cargas"] <= 0:
+		cinto.remove_at(i)
+	return it
+
+
 func remover(item: Dictionary) -> void:
 	itens.erase(item)
 
@@ -72,10 +99,12 @@ func remover(item: Dictionary) -> void:
 ## um saco de lona.
 func esvaziar() -> Array[Dictionary]:
 	var tudo: Array[Dictionary] = itens.duplicate()
+	tudo.append_array(cinto)
+	cinto.clear()
 	for slot: String in equipado:
 		var it: Dictionary = equipado[slot]
 		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0) \
-				and not (slot == "bolso" and it["material"] == "ferro_velho" and it["raridade"] == 0 and it["base"] == "espada"):
+				and not (slot == "bolso" and it["material"] == "ferro_velho" and it["raridade"] == 0 and it["base"] == Itens.base_inicial):
 			tudo.append(it)
 	itens.clear()
 	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial()}

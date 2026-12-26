@@ -45,10 +45,12 @@ const PERFIS := {
 	},
 	"golem_meteorito": {
 		"hp": 26, "postura": 140, "vel": 0.85, "dist": 1.7, "leve": false, "visao": 6.0, "giro": 1.6,
+		"fases": [0.5], "invoca": ["goblin_catador"],
 		"ataques": [
 			{"nome": "pancada", "tipo": "corpo_area", "aviso": 1.1, "raio": 1.8, "frente": 1.3, "dano": 5, "perigo": true, "elemento": "meteoro", "recarga": 2.8, "peso": 2},
 			{"nome": "varrida", "tipo": "corpo", "aviso": 0.75, "alcance": 2.2, "arco": 0.0, "dano": 3, "recarga": 1.9, "peso": 3},
 			{"nome": "chuva de rochas", "tipo": "area_alvo", "n": 3, "aviso": 1.5, "raio": 1.2, "dano": 3, "perigo": true, "elemento": "meteoro", "recarga": 6.0, "peso": 1, "so_chefe": true},
+			{"nome": "terremoto", "tipo": "area_proprio", "aviso": 1.2, "raio": 3.0, "dano": 4, "perigo": true, "dist_max": 2.9, "elemento": "meteoro", "recarga": 5.0, "peso": 2, "so_chefe": true, "fase_min": 2},
 		],
 	},
 	"golem_gelo": {
@@ -90,6 +92,49 @@ const PERFIS := {
 		"ataques": [
 			{"nome": "rajada", "tipo": "projetil", "aviso": 0.9, "n": 3, "seq": 0.28, "dano": 2, "vel": 7.5, "elemento": "abismo", "recarga": 2.9, "peso": 3},
 			{"nome": "olhar", "tipo": "projetil", "aviso": 1.2, "dano": 4, "vel": 3.4, "teleguiado": 1.8, "tamanho": 1.8, "elemento": "abismo", "perigo": true, "recarga": 5.0, "peso": 1},
+		],
+	},
+	# --- Chefes de bioma ("fases": golpes com fase_min só depois da troca) ---
+	"forjador_brasa": {
+		"hp": 34, "postura": 170, "vel": 0.95, "dist": 1.8, "leve": false, "guarda": 0.3, "visao": 8.0, "giro": 1.8,
+		"fases": [0.66, 0.33], "invoca": ["goblin_catador", "goblin_xama"],
+		"ataques": [
+			{"nome": "martelada", "tipo": "corpo_area", "aviso": 1.0, "raio": 1.9, "frente": 1.3, "dano": 5, "perigo": true, "elemento": "fogo", "recarga": 2.4, "peso": 2},
+			{"nome": "varrida", "tipo": "corpo", "aviso": 0.75, "alcance": 2.3, "arco": 0.0, "dano": 4, "golpes": 2, "intervalo": 0.5, "recarga": 2.0, "peso": 3},
+			{"nome": "jorro de brasas", "tipo": "projetil", "aviso": 0.8, "n": 5, "espalha": 0.25, "dano": 2, "vel": 7.5, "elemento": "fogo", "recarga": 3.0, "peso": 2, "fase_min": 2},
+			{"nome": "chuva de brasas", "tipo": "area_alvo", "n": 4, "aviso": 1.3, "raio": 1.2, "dano": 3, "perigo": true, "elemento": "fogo", "recarga": 4.0, "peso": 2, "fase_min": 2},
+			{"nome": "erupção", "tipo": "area_proprio", "aviso": 1.2, "raio": 3.3, "dano": 5, "perigo": true, "dist_max": 3.2, "elemento": "fogo", "recarga": 5.0, "peso": 3, "fase_min": 3},
+			{"nome": "carga", "tipo": "investida", "aviso": 0.8, "alcance": 6.0, "dist_min": 2.5, "dano": 5, "perigo": true, "recarga": 3.5, "peso": 2, "fase_min": 3},
+		],
+	},
+	"rainha_cristal": {
+		"hp": 26, "postura": 120, "vel": 1.3, "dist": 4.2, "fugir": 2.4, "leve": false, "guarda": 0.2, "visao": 9.0, "giro": 3.0,
+		"fases": [0.66, 0.33], "invoca": ["aranha_cristal", "aranha_cristal"],
+		"ataques": [
+			{"nome": "estilhaços", "tipo": "projetil", "aviso": 0.75, "n": 5, "espalha": 0.2, "dano": 2, "vel": 8.5, "elemento": "gelo", "lento": 1.2, "recarga": 2.2, "peso": 3},
+			{"nome": "nova", "tipo": "area_proprio", "aviso": 0.95, "raio": 2.7, "dano": 4, "perigo": true, "dist_max": 2.6, "elemento": "gelo", "lento": 2.0, "recarga": 3.5, "peso": 4},
+			{"nome": "lanças de gelo", "tipo": "area_alvo", "n": 3, "aviso": 1.2, "raio": 1.1, "dano": 4, "perigo": true, "elemento": "gelo", "recarga": 3.5, "peso": 3, "fase_min": 2},
+			{"nome": "reflexo", "tipo": "teleporte", "aviso": 0.5, "dist_min": 2.5, "dano": 3, "alcance": 1.7, "recarga": 3.0, "peso": 2, "fase_min": 2},
+			{"nome": "tempestade", "tipo": "projetil", "aviso": 1.0, "n": 8, "seq": 0.12, "dano": 2, "vel": 9.0, "teleguiado": 0.6, "elemento": "gelo", "recarga": 4.5, "peso": 3, "fase_min": 3},
+		],
+	},
+	"coisa_abismo": {
+		"hp": 32, "postura": 150, "vel": 1.0, "dist": 4.5, "leve": false, "visao": 10.0, "giro": 2.4,
+		"fases": [0.66, 0.33], "invoca": ["eco_perdido", "olho_abismo"],
+		"ataques": [
+			{"nome": "rajada", "tipo": "projetil", "aviso": 0.8, "n": 5, "seq": 0.2, "dano": 2, "vel": 8.0, "elemento": "abismo", "recarga": 2.4, "peso": 3},
+			{"nome": "olhar", "tipo": "projetil", "aviso": 1.1, "dano": 5, "vel": 3.6, "teleguiado": 2.2, "tamanho": 2.2, "elemento": "abismo", "perigo": true, "recarga": 4.5, "peso": 2},
+			{"nome": "fendas", "tipo": "area_alvo", "n": 3, "aviso": 1.2, "raio": 1.3, "dano": 4, "perigo": true, "elemento": "abismo", "recarga": 3.5, "peso": 3, "fase_min": 2},
+			{"nome": "passo do vazio", "tipo": "teleporte", "aviso": 0.5, "dist_min": 2.5, "dano": 4, "alcance": 1.9, "recarga": 3.0, "peso": 2, "fase_min": 2},
+			{"nome": "colapso", "tipo": "area_proprio", "aviso": 1.3, "raio": 3.6, "dano": 6, "perigo": true, "dist_max": 3.5, "elemento": "abismo", "recarga": 5.0, "peso": 3, "fase_min": 3},
+			{"nome": "chuva do vazio", "tipo": "area_alvo", "n": 6, "aviso": 1.4, "raio": 1.0, "dano": 3, "perigo": true, "elemento": "abismo", "recarga": 5.0, "peso": 2, "fase_min": 3},
+		],
+	},
+	"mimico": {
+		"hp": 16, "postura": 90, "vel": 1.7, "dist": 1.2, "leve": false, "guarda": 0.0, "visao": 99.0, "giro": 5.0,
+		"ataques": [
+			{"nome": "mordida", "tipo": "corpo", "aviso": 0.45, "alcance": 1.6, "dano": 4, "golpes": 2, "intervalo": 0.4, "recarga": 1.4, "peso": 3},
+			{"nome": "bote", "tipo": "investida", "aviso": 0.6, "alcance": 4.0, "dist_min": 1.8, "dano": 5, "perigo": true, "recarga": 3.0, "peso": 2},
 		],
 	},
 	# controlado pela classe Corrompido (escolhe os golpes pelo nome)

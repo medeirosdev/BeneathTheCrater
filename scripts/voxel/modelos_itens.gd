@@ -20,9 +20,72 @@ static func malha(item: Dictionary) -> ArrayMesh:
 	return _cache[chave]
 
 
+## Centro da mão do explorador em relação ao ombro (pivô do braço).
+const MAO := Vector3(0.0, -0.7, 0.05)
+## Onde cada arma é segurada (m a partir da base do cabo).
+const EMPUNHADURA := {
+	"espada": 0.12, "adaga": 0.08, "machado": 0.18, "martelo": 0.16, "lanca": 0.45,
+	"foice": 0.22, "picareta": 0.16, "cajado": 0.4, "maca": 0.14, "montante": 0.22,
+	"marreta": 0.3, "besta": 0.12, "garras": 0.04, "mangual": 0.1, "tridente": 0.45,
+	"cimitarra": 0.12,
+}
+
+
+## Prende a arma no explorador: na mão (direita; arco na esquerda) ou
+## pendurada na cintura. A empunhadura cai exatamente no centro da luva.
+static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = malha(item)
+	var base: String = item["base"]
+	if not na_mao:
+		# pendurada na cintura, inclinada para trás
+		mi.rotation = Vector3(-0.35, 0, PI * 0.82)
+		mi.scale = Vector3.ONE * 0.75
+		mi.position = Vector3(0.44, 0.02, -0.05) - mi.basis * Vector3(0, EMPUNHADURA.get(base, 0.12), 0)
+		rig.no_parte("tronco").add_child(mi)
+		return mi
+	var parte := "braco_d"
+	if base == "arco":
+		# arco em pé na mão esquerda, segurado pelo meio
+		parte = "braco_e"
+		mi.rotation = Vector3(0, PI * 0.5, PI)
+		mi.scale = Vector3.ONE * 0.6
+		var meio := mi.mesh.get_aabb().size.y * 0.5
+		mi.position = MAO - mi.basis * Vector3(0, meio, 0)
+	elif base == "besta":
+		# coronha na direção do ombro, arco para a frente (aponta para onde o braço aponta)
+		mi.rotation = Vector3(PI, 0, 0)
+		mi.scale = Vector3.ONE * 0.8
+		mi.position = MAO - mi.basis * Vector3(0, EMPUNHADURA[base], 0)
+	else:
+		# na mão direita, lâmina para a frente e um pouco para cima
+		mi.rotation = Vector3(PI * 0.44, 0, 0)
+		mi.position = MAO - mi.basis * Vector3(0, EMPUNHADURA.get(base, 0.12), 0)
+	rig.no_parte(parte).add_child(mi)
+	return mi
+
+
+static var _frasco: ArrayMesh
+
+
+## O frasco de cura (aparece na mão ao beber).
+static func frasco_cura() -> ArrayMesh:
+	if _frasco == null:
+		var v := VoxelBuilder.new(0.045)
+		v.elipsoide(Vector3(-0.5, 4.5, -0.5), Vector3(4.0, 4.5, 4.0), Color("#c8d8e8"), 0.0, 0.05)
+		for p: Vector3i in v.voxels.keys():
+			if p.y <= 6:
+				v.pintar(p, Color("#ff9a3a"), 3.0, 0.05)
+		v.caixa(Vector3i(-1, 9, -1), Vector3i(0, 11, 0), Color("#c8d8e8"), 0.0, 0.05)
+		v.caixa(Vector3i(-1, 12, -1), Vector3i(0, 12, 0), Color("#8a6a48"))
+		_frasco = v.construir()
+	return _frasco
+
+
 ## Escala para mostrar o item no chão (capacetes são modelados no tamanho real).
 static func escala_chao(item: Dictionary) -> float:
 	match Itens.categoria(item):
+		"consumivel": return 1.3
 		"capacete": return 0.55
 		"essencia": return 0.7
 	return 1.0
@@ -43,6 +106,9 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 	if cat == "essencia":
 		return ModelosVoxel.obter("item_" + base)
 	var v := VoxelBuilder.new(0.1 if cat == "capacete" else 0.045)
+	if cat == "consumivel":
+		_consumivel(v, base)
+		return v.construir()
 	match base:
 		"espada": _espada(v, cor, brilho_mat, rar, r, 22, 2)
 		"adaga": _espada(v, cor, brilho_mat, rar, r, 11, 1)
@@ -54,8 +120,15 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 		"cajado": _cajado(v, cor, brilho_mat, rar, r)
 		"maca": _maca(v, cor, brilho_mat, rar, r)
 		"arco": _arco(v, cor, brilho_mat, rar, r)
-		"amuleto", "talisma", "medalhao", "anel": _amuleto(v, base, cor, brilho_mat, rar, r)
-		"saco_lona", "bolsa_couro", "mochila", "alforje": _bolsa(v, base, cor, rar, r)
+		"montante": _montante(v, cor, brilho_mat, rar, r)
+		"marreta": _marreta(v, cor, brilho_mat, rar, r)
+		"cimitarra": _cimitarra(v, cor, brilho_mat, rar, r)
+		"tridente": _tridente(v, cor, brilho_mat, rar, r)
+		"mangual": _mangual(v, cor, brilho_mat, rar, r)
+		"garras": _garras(v, cor, brilho_mat, rar, r)
+		"besta": _besta(v, cor, brilho_mat, rar, r)
+		"amuleto", "talisma", "medalhao", "anel", "presa", "bussola": _amuleto(v, base, cor, brilho_mat, rar, r)
+		"saco_lona", "bolsa_couro", "mochila", "alforje", "bandoleira": _bolsa(v, base, cor, rar, r)
 		_: _capacete(v, base, cor, brilho_mat, rar, r)
 	if r >= 3 and cat == "arma":
 		v.veias(rar, 2.5 + r, 17 + r, 0.09, 0.3)
@@ -89,6 +162,152 @@ static func _espada(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int, 
 	if r >= 4:
 		for y in range(6, 6 + comp, 2):
 			v.pintar(Vector3i(larg, y, 0), rar.lerp(Color.WHITE, 0.3), 2.5)
+
+
+## Montante: espada enorme de duas mãos, cabo longo e guarda larga.
+static func _montante(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	_cabo(v, 1, 8)
+	_gema(v, Vector3i(-1, 0, -1), rar, r)
+	v.caixa(Vector3i(-1, 0, 0), Vector3i(0, 0, 0), cor.darkened(0.3))
+	v.caixa(Vector3i(-7, 9, -1), Vector3i(6, 10, 0), cor.darkened(0.25), bm)
+	for x in [-7, 6]:
+		v.caixa(Vector3i(x, 11, -1), Vector3i(x, 12, 0), cor.darkened(0.25), bm)
+	_gema(v, Vector3i(-1, 10, 1), rar, r)
+	for y in range(11, 37):
+		var w := 3 if y < 34 else (2 if y < 36 else 0)
+		v.caixa(Vector3i(-w, y, 0), Vector3i(w - 1, y, 0), cor, bm, 0.2)
+		v.caixa(Vector3i(-1, y, -1), Vector3i(0, y, -1), cor.darkened(0.15), bm, 0.2)
+		if y < 33:
+			v.pintar(Vector3i(-1, y, 0), cor.darkened(0.35))
+	if r >= 3:
+		for y in range(12, 34, 3):
+			v.pintar(Vector3i(2, y, 0), rar.lerp(Color.WHITE, 0.3), 2.5)
+
+
+## Cimitarra: lâmina larga que curva para trás na ponta.
+static func _cimitarra(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	_cabo(v, 1, 4)
+	v.caixa(Vector3i(-3, 5, -1), Vector3i(2, 5, 0), cor.darkened(0.3), bm)
+	_gema(v, Vector3i(-1, 0, -1), rar, r)
+	for y in range(6, 24):
+		var t := (y - 6) / 17.0
+		var desvio := int(round(t * t * 4.0))
+		var w := 2 if y < 20 else 1
+		v.caixa(Vector3i(-1 + desvio, y, 0), Vector3i(-1 + desvio + w, y, 0), cor, bm, 0.2)
+		v.por(Vector3i(-1 + desvio, y, -1), cor.darkened(0.2), bm)
+		v.por(Vector3i(desvio + w, y, 0), cor.lightened(0.35), bm + (1.5 if r >= 4 else 0.0), 0.1)
+	_gema(v, Vector3i(-1, 5, 1), rar, r)
+
+
+## Tridente: haste comprida e três pontas.
+static func _tridente(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	_cabo(v, 0, 26, MADEIRA_ESC)
+	v.caixa(Vector3i(-4, 27, -1), Vector3i(3, 28, 0), cor, bm, 0.25)
+	for x in [-4, -1, 2]:
+		for y in range(29, 35 if x == -1 else 33):
+			v.caixa(Vector3i(x, y, -1), Vector3i(x + 1, y, 0), cor, bm, 0.2)
+		v.por(Vector3i(x, 35 if x == -1 else 33, -1), cor.lightened(0.3), bm, 0.15)
+	_gema(v, Vector3i(-1, 27, 1), rar, r)
+
+
+## Mangual: cabo curto, corrente e uma bola cheia de espinhos.
+static func _mangual(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	_cabo(v, 0, 9)
+	for y in range(10, 17):
+		v.por(Vector3i(-1 if y % 2 == 0 else 0, y, -1), CORRENTE, 0.0, 0.3)
+	v.esfera(Vector3(-0.5, 20.5, -0.5), 3.6, cor, bm, 0.35)
+	for d: Vector3i in [Vector3i(4, 0, 0), Vector3i(-5, 0, 0), Vector3i(0, 0, 4), Vector3i(0, 0, -5), Vector3i(0, 4, 0), Vector3i(3, 3, 0), Vector3i(-4, 3, 0)]:
+		v.por(Vector3i(-1, 20, -1) + d, cor.lightened(0.35), bm + (1.0 if r >= 3 else 0.0), 0.15)
+	_gema(v, Vector3i(-1, 8, 1), rar, r)
+
+
+## Garras: três lâminas curvas presas numa luva.
+static func _garras(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	v.caixa(Vector3i(-3, 0, -2), Vector3i(2, 3, 1), COURO)
+	v.caixa(Vector3i(-3, 4, -2), Vector3i(2, 4, 1), cor.darkened(0.3), bm)
+	for x in [-3, -1, 1]:
+		for y in range(5, 14):
+			var curva := int((y - 5) / 4)
+			v.caixa(Vector3i(x, y, curva - 1), Vector3i(x + 1, y, curva - 1), cor, bm, 0.2)
+		v.por(Vector3i(x, 14, 1), cor.lightened(0.4), bm + (1.5 if r >= 4 else 0.0), 0.1)
+	_gema(v, Vector3i(-1, 2, 2), rar, r)
+
+
+## Besta: coronha de madeira, arco de metal atravessado e o virote armado.
+static func _besta(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	v.caixa(Vector3i(-1, 0, -1), Vector3i(0, 18, 0), MADEIRA)
+	v.caixa(Vector3i(-1, 0, -2), Vector3i(0, 5, -2), MADEIRA_ESC)
+	for x in range(-8, 8):
+		var y := 15 - int(pow(absf(x + 0.5) / 8.0, 2.0) * 3.0)
+		v.caixa(Vector3i(x, y, -1), Vector3i(x, y, 0), cor, bm, 0.25)
+	for x in range(-7, 7):
+		v.por(Vector3i(x, 12, 0), Color("#e8e0c8"), 0.0, 0.6)
+	v.caixa(Vector3i(-1, 8, 1), Vector3i(0, 21, 1), Color("#8a6a48"))
+	v.por(Vector3i(-1, 22, 1), cor.lightened(0.3), bm + 0.5)
+	v.por(Vector3i(0, 22, 1), cor.lightened(0.3), bm + 0.5)
+	_gema(v, Vector3i(-1, 4, 1), rar, r)
+
+
+## Consumíveis (1 voxel = 0,045 m): formas pequenas e legíveis no chão.
+static func _consumivel(v: VoxelBuilder, base: String) -> void:
+	match base:
+		"bomba_gelo", "bomba_brasa":
+			var c := Color("#7fe8ff") if base == "bomba_gelo" else Color("#ff7a1f")
+			v.esfera(Vector3(-0.5, 5.5, -0.5), 5.0, Color("#30343c"), 0.0, 0.4)
+			for p: Vector3i in v.voxels.keys():
+				if VoxelBuilder.aleatorio(p, 5) > 0.82:
+					v.pintar(p, c, 2.5)
+			v.caixa(Vector3i(-1, 10, -1), Vector3i(0, 11, 0), Color("#5a4a3a"))
+			v.por(Vector3i(0, 12, -1), Color("#d9b26a"))
+			v.por(Vector3i(0, 13, -1), c, 4.0, 0.1)
+		"facas":
+			for i in 3:
+				var x := -3 + i * 3
+				v.caixa(Vector3i(x, 0, -1), Vector3i(x, 3, -1), COURO)
+				v.caixa(Vector3i(x, 4, -1), Vector3i(x, 11, -1), Color("#c3ccd6"), 0.1, 0.2)
+				v.por(Vector3i(x, 12, -1), Color("#eef3ff"), 0.4, 0.1)
+		"oleo_brasa", "tonico_ferro":
+			var liquido := Color("#ff8a2a") if base == "oleo_brasa" else Color("#9aa6b8")
+			var brilho := 2.5 if base == "oleo_brasa" else 0.6
+			v.elipsoide(Vector3(-0.5, 4.5, -0.5), Vector3(4.2, 4.5, 4.2), Color("#c8d8e8"), 0.0, 0.05)
+			for p: Vector3i in v.voxels.keys():
+				if p.y <= 5:
+					v.pintar(p, liquido, brilho, 0.05)
+			v.caixa(Vector3i(-1, 9, -1), Vector3i(0, 11, 0), Color("#c8d8e8"), 0.0, 0.05)
+			v.caixa(Vector3i(-1, 12, -1), Vector3i(0, 12, 0), Color("#8a6a48"))
+		"pedra_amolar":
+			v.caixa(Vector3i(-6, 0, -2), Vector3i(5, 2, 1), Color("#6f7680"), 0.0, 0.8)
+			v.caixa(Vector3i(-5, 3, -2), Vector3i(4, 3, 1), Color("#8a9099"), 0.0, 0.7)
+			v.caixa(Vector3i(-4, 3, 2), Vector3i(3, 3, 2), Color("#4aa8ff"), 1.2, 0.2)
+		"po_eco":
+			v.elipsoide(Vector3(-0.5, 4.0, -0.5), Vector3(4.5, 4.0, 4.0), Color("#5b4a72"), 0.0, 0.9)
+			v.caixa(Vector3i(-2, 7, -2), Vector3i(1, 8, 1), Color("#3e281b"))
+			v.por(Vector3i(0, 9, 0), Color("#d7a6ff"), 2.5)
+		"sinalizador":
+			v.caixa(Vector3i(-1, 0, -1), Vector3i(0, 10, 0), Color("#c43a2a"))
+			v.caixa(Vector3i(-1, 4, -1), Vector3i(0, 4, 0), Color("#e8e0c8"))
+			v.caixa(Vector3i(-1, 11, -1), Vector3i(0, 12, 0), Color("#ffe08a"), 4.0, 0.1)
+		"bandagem":
+			v.elipsoide(Vector3(-0.5, 3.0, -0.5), Vector3(4.0, 3.0, 4.0), Color("#e8e0d0"), 0.0, 0.9)
+			v.caixa(Vector3i(-4, 2, -1), Vector3i(3, 3, 0), Color("#c43a2a"))
+		"isca":
+			v.elipsoide(Vector3(-0.5, 3.5, -0.5), Vector3(5.0, 3.5, 3.5), Color("#a8453a"), 0.0, 0.5)
+			v.caixa(Vector3i(4, 2, -1), Vector3i(7, 3, 0), Color("#e8e0c8"))
+			for p: Vector3i in v.voxels.keys():
+				if VoxelBuilder.aleatorio(p, 9) > 0.8:
+					v.pintar(p, Color("#d8c0a0"))
+
+
+## Marreta: cabo comprido de madeira e uma cabeça de pedra/ferro enorme.
+static func _marreta(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	_cabo(v, 0, 24, MADEIRA)
+	_cabo(v, 0, 6)
+	v.caixa(Vector3i(-7, 23, -4), Vector3i(6, 31, 3), cor, bm, 0.4)
+	v.caixa(Vector3i(-8, 24, -3), Vector3i(7, 30, 2), cor.darkened(0.2), bm)
+	for x in [-8, 7]:
+		v.caixa(Vector3i(x, 25, -2), Vector3i(x, 29, 1), cor.lightened(0.15), bm + (1.5 if r >= 4 else 0.0))
+	v.caixa(Vector3i(-2, 22, -2), Vector3i(1, 22, 1), Color("#3a3a40"))
+	_gema(v, Vector3i(-1, 27, 4), rar, r)
 
 
 static func _machado(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
@@ -179,6 +398,23 @@ static func _amuleto(v: VoxelBuilder, base: String, cor: Color, bm: float, rar: 
 		var a := i / 28.0 * TAU
 		v.por(Vector3i(roundi(cos(a) * 6.0), roundi(sin(a) * 7.0) + 14, 0), CORRENTE, 0.0, 0.3)
 	match base:
+		"presa":
+			for y in range(0, 9):
+				var w := int(2.0 * (1.0 - y / 9.0) + 0.6)
+				v.caixa(Vector3i(-w, 9 - y, -1), Vector3i(w - 1, 9 - y, 0), Color("#efe6d2"), 0.0, 0.4)
+			v.caixa(Vector3i(-2, 10, -1), Vector3i(1, 10, 0), cor, bm)
+			v.por(Vector3i(0, 8, 1), rar, 1.0 + r * 0.8)
+		"bussola":
+			for x in range(-4, 5):
+				for y in range(-4, 5):
+					if Vector2(x, y).length() <= 4.4:
+						v.caixa(Vector3i(x, y + 5, -1), Vector3i(x, y + 5, 0), cor, bm, 0.25)
+						if Vector2(x, y).length() <= 3.2:
+							v.pintar(Vector3i(x, y + 5, 0), Color("#e8e0c8"))
+			for k in 3:
+				v.por(Vector3i(0, 6 + k, 1), Color("#c43a2a"), 1.0)
+				v.por(Vector3i(0, 4 - k, 1), Color("#30343c"))
+			v.por(Vector3i(0, 5, 1), rar, 1.0 + r * 0.8)
 		"amuleto":
 			for y in range(0, 7):
 				var w := int(3.0 * sin(y / 6.0 * PI) + 0.5)
@@ -208,6 +444,12 @@ static func _bolsa(v: VoxelBuilder, base: String, cor: Color, rar: Color, r: int
 			for lado in [-1, 1]:
 				v.elipsoide(Vector3(lado * 5.5, 6, 0), Vector3(4.2, 6, 3.5), cor)
 			v.caixa(Vector3i(-3, 9, -2), Vector3i(2, 11, 1), COURO)
+		"bandoleira":
+			v.elipsoide(Vector3(0, 6, 0), Vector3(5.5, 5.5, 3.0), cor)
+			for i in 14:
+				v.por(Vector3i(-7 + i, 13 - i / 2, 3), COURO)
+			for x in [-4, -1, 2]:
+				v.caixa(Vector3i(x, 4, 3), Vector3i(x + 1, 7, 3), cor.darkened(0.3))
 		"bolsa_couro":
 			v.elipsoide(Vector3(0, 6, 0), Vector3(7, 6, 3.5), cor)
 			v.caixa(Vector3i(-7, 8, 2), Vector3i(6, 11, 3), cor.darkened(0.25))
@@ -238,6 +480,22 @@ static func _capacete(v: VoxelBuilder, base: String, cor: Color, bm: float, rar:
 			v.caixa(Vector3i(-7, -2, -2), Vector3i(-6, 1, 3), cor.darkened(0.2), bm)
 			v.caixa(Vector3i(5, -2, -2), Vector3i(6, 1, 3), cor.darkened(0.2), bm)
 			v.caixa(Vector3i(-1, 5, -6), Vector3i(0, 7, 4), rar, 0.4 + r * 0.6)
+		"elmo_chifres":
+			v.elipsoide(Vector3(-0.5, 0, -0.5), Vector3(6.4, 5.8, 6.2), cor, bm, 0.3)
+			v.esvaziar(Vector3i(-8, -7, -8), Vector3i(8, -1, 8))
+			for lado in [-1, 1]:
+				for k in 7:
+					var x: int = lado * (6 + k / 2) - (1 if lado < 0 else 0)
+					v.caixa(Vector3i(x, 2 + k, -1), Vector3i(x, 2 + k, 0), Color("#e8dcc0").darkened(k * 0.04), 0.0, 0.5)
+			v.caixa(Vector3i(-1, -2, 5), Vector3i(0, 2, 6), cor.darkened(0.2), bm)
+			v.caixa(Vector3i(-7, 0, -1), Vector3i(6, 0, 0), rar, 0.4 + r * 0.6)
+		"capuz_sombrio":
+			v.elipsoide(Vector3(-0.5, 0.5, -1.0), Vector3(7.0, 6.2, 6.8), Color("#22202c"), 0.0, 0.9)
+			v.esvaziar(Vector3i(-8, -7, -9), Vector3i(8, -1, 8))
+			v.esvaziar(Vector3i(-4, -1, 4), Vector3i(3, 3, 8))
+			v.caixa(Vector3i(-1, 5, -8), Vector3i(0, 6, -7), Color("#22202c"))
+			if r >= 1:
+				v.caixa(Vector3i(-5, 4, 4), Vector3i(4, 4, 5), rar, 0.3 + r * 0.5)
 		"capuz_peles":
 			v.elipsoide(Vector3(-0.5, 0, -0.5), Vector3(6.8, 5.5, 6.4), Color("#d8d0bd"), 0.0, 0.9)
 			v.esvaziar(Vector3i(-8, -7, -8), Vector3i(8, -1, 8))

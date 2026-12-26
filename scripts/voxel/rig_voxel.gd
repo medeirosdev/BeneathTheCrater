@@ -67,9 +67,15 @@ signal acao_terminou(estado: Estado)
 @export var tamanho_voxel := 0.1
 
 var andando := false
+## Ritmo da passada (1 = andar normal) e quanto está correndo (0..1).
+var cadencia := 1.0
+var corrida := 0.0
+var _fase_passo := 0.0
 var morto := false
 ## Carga do golpe forte (0 = não está carregando; 1 = carga máxima).
 var carga := 0.0
+## Arco seguro demais no máximo: o braço cansa e treme (0..1).
+var tremor_arco := 0.0
 ## No ar (pulo): encolhe as pernas.
 var no_ar := false
 ## Falso enquanto a bolsa foi arremessada (esconde a parte "bolsa").
@@ -109,6 +115,15 @@ var _partes: Dictionary = {}
 var escala_partes: Dictionary = {}
 var _repouso: Dictionary = {}
 var _malhas: Array[MeshInstance3D] = []
+var _altura := -1.0
+## Arma de duas mãos: o braço esquerdo acompanha o direito.
+var duas_maos := false
+## Morte "aniquilado" (morreu num golpe só): explode na hora, muito mais forte,
+## jogando os voxels na direção do golpe.
+var super_morte := false
+var empurrao := Vector3.ZERO
+## Buracos abertos por golpes: parte -> Array[Vector4] (centro local, raio)
+var _buracos: Dictionary = {}
 
 
 func _ready() -> void:
@@ -249,7 +264,8 @@ func definir_tinta(cor: Color, partes: Array) -> void:
 
 func _process(delta: float) -> void:
 	_t += delta * velocidade
-	_passo = move_toward(_passo, 1.0 if andando and not morto else 0.0, delta * 4.0)
+	_passo = move_toward(_passo, 1.0 if andando and not morto else 0.0, delta * 6.0)
+	_fase_passo += delta * 7.0 * cadencia
 	if morto:
 		_processar_morte(delta)
 		return
@@ -279,6 +295,8 @@ func _process(delta: float) -> void:
 		Locomocao.ARANHA: _aranha()
 		Locomocao.FLUTUANTE: _flutuante()
 	_extras()
+	if arma != "" and _acao == -1 and carga <= 0.0 and locomocao == Locomocao.BIPEDE and _suave_guarda < 0.5:
+		_prontidao()
 	if no_ar:
 		_rot("perna_e", Vector3.RIGHT, -0.9)
 		_rot("perna_d", Vector3.RIGHT, -0.5)
@@ -292,6 +310,12 @@ func _process(delta: float) -> void:
 		_guarda(_suave_guarda)
 	if _suave_atordoado > 0.0:
 		_atordoar(_suave_atordoado)
+	_pose_da_acao()
+	if _acao in [Estado.ROLAR, Estado.DESLIZE, Estado.MERGULHO, Estado.RECUO]:
+		_nao_afundar()
+
+
+func _pose_da_acao() -> void:
 	match _acao:
 		Estado.ATACAR: _atacar(_p)
 		Estado.MAGIA: _magia(_p)
@@ -311,12 +335,14 @@ func _process(delta: float) -> void:
 		Estado.ROLAR: _rolar(_p)
 		Estado.ESTOCADA: _estocada(_p)
 		Estado.VARRER: _varrer(_p)
-		Estado.DISPARO: _disparo(_p)
+		Estado.DISPARO: _disparo_besta(_p) if arma == "besta" else _disparo(_p)
 		Estado.PANCADA: _pancada_arma(_p)
 	if _segurando:
 		# aviso: treme no ponto de preparo
 		var k := minf(1.0, _t_segura * 2.0)
 		_raiz.position.x += sin(_t * 60.0) * 0.012 * k
+	if duas_maos and _partes.has("braco_e") and _partes.has("braco_d"):
+		_partes["braco_e"].basis = _partes["braco_d"].basis
 	if _partes.has("bolsa"):
 		_partes["bolsa"].visible = bolsa_na_mao
 	var fl := 0.0
@@ -332,14 +358,17 @@ func _process(delta: float) -> void:
 # --- Locomoção ----------------------------------------------------------------
 
 func _bipede() -> void:
-	var c := _t * 7.0
+	var c := _fase_passo if cadencia != 1.0 else _t * 7.0
 	var a := _passo
+	var cr := corrida * a
 	var respira := sin(_t * 2.0)
-	_rot("perna_e", Vector3.RIGHT, sin(c) * 0.7 * a)
-	_rot("perna_d", Vector3.RIGHT, -sin(c) * 0.7 * a)
-	_rot("braco_e", Vector3.RIGHT, -sin(c) * 0.6 * a + respira * 0.05)
-	_rot("braco_d", Vector3.RIGHT, sin(c) * 0.6 * a - respira * 0.05)
-	_mover("tronco", Vector3(0, absf(sin(c)) * 0.035 * a + respira * 0.008, 0))
+	_rot("perna_e", Vector3.RIGHT, sin(c) * (0.7 + 0.3 * cr) * a)
+	_rot("perna_d", Vector3.RIGHT, -sin(c) * (0.7 + 0.3 * cr) * a)
+	_rot("braco_e", Vector3.RIGHT, -sin(c) * (0.6 + 0.35 * cr) * a + respira * 0.05)
+	_rot("braco_d", Vector3.RIGHT, sin(c) * (0.6 + 0.35 * cr) * a - respira * 0.05)
+	_mover("tronco", Vector3(0, absf(sin(c)) * (0.035 + 0.03 * cr) * a + respira * 0.008, 0))
+	if cr > 0.0:
+		_rot("tronco", Vector3.RIGHT, 0.2 * cr)
 	_rot("tronco", Vector3.UP, sin(c) * 0.08 * a)
 	_rot("cabeca", Vector3.RIGHT, sin(_t * 1.7) * 0.04)
 	_rot("cabeca", Vector3.UP, sin(_t * 0.6) * 0.15 * (1.0 - a))
@@ -548,6 +577,28 @@ func _forte(p: float) -> void:
 	_raiz.position.y -= sin(clampf((p - 0.2) / 0.4, 0.0, 1.0) * PI) * 0.1
 
 
+## Arma na mão, sem golpear: braço armado à frente, lâmina erguida (e o
+## balanço da corrida amortecido para a arma não sacudir).
+func _prontidao() -> void:
+	var c := _fase_passo if cadencia != 1.0 else _t * 7.0
+	var a := _passo
+	if arma == "arco":
+		_rot("braco_e", Vector3.RIGHT, -0.45 + sin(c) * 0.35 * a)
+		_rot("braco_e", Vector3.BACK, -0.12)
+		return
+	if arma == "besta":
+		# besta baixa, as duas mãos nela, pronta para erguer
+		_rot("braco_d", Vector3.RIGHT, -1.25 - sin(c) * 0.1 * a + sin(_t * 2.0) * 0.02)
+		_rot("braco_d", Vector3.BACK, 0.1)
+		_rot("braco_e", Vector3.RIGHT, -1.3 + sin(c) * 0.1 * a)
+		_rot("braco_e", Vector3.BACK, -0.55)
+		return
+	_rot("braco_d", Vector3.RIGHT, -0.6 - sin(c) * 0.4 * a + sin(_t * 2.0) * 0.03)
+	_rot("braco_d", Vector3.BACK, 0.18)
+	if duas_maos:
+		_rot("braco_e", Vector3.RIGHT, -0.6 + sin(c) * 0.4 * a)
+
+
 ## Pose de carga: bolsa erguida atrás da cabeça, tremendo cada vez mais.
 func _carregando() -> void:
 	var c := clampf(carga, 0.0, 1.0)
@@ -557,8 +608,15 @@ func _carregando() -> void:
 		_rot("tronco", Vector3.UP, 0.35)
 		_rot("braco_e", Vector3.RIGHT, -1.55)
 		_rot("braco_e", Vector3.BACK, -0.35)
-		_rot("braco_d", Vector3.RIGHT, -1.45 + 0.1 * c + tremor)
+		var cansa := (sin(_t * 41.0) * 0.6 + sin(_t * 67.0) * 0.4) * 0.09 * tremor_arco
+		_rot("braco_e", Vector3.UP, cansa)
+		_rot("braco_d", Vector3.RIGHT, -1.45 + 0.1 * c + tremor + cansa)
 		_rot("braco_d", Vector3.BACK, 0.5 + 0.5 * c)
+		_rot("tronco", Vector3.RIGHT, -0.08 * c)
+		_raiz.position.x += cansa * 0.12
+		return
+	if arma == "besta":
+		_pose_mira_besta(1.0, sin(_t * 70.0) * 0.02 * c)
 		return
 	if arma == "corpo":
 		# arma erguida acima do ombro, tremendo
@@ -707,18 +765,62 @@ func _recuo(p: float) -> void:
 func _rolar(p: float) -> void:
 	var q := clampf(p / 0.85, 0.0, 1.0)
 	var k := ease(q, -1.4)
-	var centro := 0.45
-	var giro := Transform3D(Basis(Vector3.RIGHT, k * TAU), Vector3.ZERO)
-	var pivo := Transform3D(Basis(), Vector3(0, centro, 0))
-	_raiz.transform = pivo * giro * pivo.affine_inverse() * _raiz.transform
-	_raiz.position.y -= sin(q * PI) * 0.18
 	var dobra := sin(q * PI)
+	if _altura < 0.0:
+		_altura = _medir_altura()
+	# encolhe (bola) e gira em volta do PRÓPRIO centro, não dos pés
 	_rot("perna_e", Vector3.RIGHT, -1.4 * dobra)
 	_rot("perna_d", Vector3.RIGHT, -1.4 * dobra)
 	_rot("braco_e", Vector3.RIGHT, -1.0 * dobra)
 	_rot("braco_d", Vector3.RIGHT, -1.0 * dobra)
 	_rot("tronco", Vector3.RIGHT, 0.6 * dobra)
 	_rot("cabeca", Vector3.RIGHT, 0.4 * dobra)
+	var s := 1.0 - 0.38 * dobra
+	var escala := Transform3D(Basis.from_scale(Vector3.ONE * s), Vector3.ZERO)
+	var giro := Transform3D(Basis(Vector3.RIGHT, k * TAU), Vector3.ZERO)
+	var pivo := Transform3D(Basis(), Vector3(0, _altura * 0.42 * s, 0))
+	_raiz.transform = pivo * giro * pivo.affine_inverse() * escala * _raiz.transform
+
+
+## Altura do corpo em repouso (topo das malhas, no espaço do rig).
+func _medir_altura() -> float:
+	var topo := 0.6
+	for mi in _malhas:
+		var aabb := mi.get_aabb()
+		var t := _ate_raiz(mi)
+		for k in 8:
+			topo = maxf(topo, (t * aabb.get_endpoint(k)).y)
+	return topo
+
+
+## Ponto mais baixo das malhas no espaço do rig (com a pose atual).
+func _fundo_local() -> float:
+	var fundo := INF
+	for mi in _malhas:
+		if not mi.visible:
+			continue
+		var aabb := mi.get_aabb()
+		var t := _raiz.transform * _ate_raiz(mi)
+		# 4 cantos de baixo e 4 de cima: o menor y é o que importa
+		for k in 8:
+			fundo = minf(fundo, (t * aabb.get_endpoint(k)).y)
+	return fundo if fundo != INF else 0.0
+
+
+## Transformação da malha até a Raiz (sem depender de estar na árvore).
+func _ate_raiz(no: Node3D) -> Transform3D:
+	var t := Transform3D.IDENTITY
+	var atual: Node = no
+	while atual != null and atual != _raiz:
+		t = (atual as Node3D).transform * t
+		atual = atual.get_parent()
+	return t
+
+
+func _nao_afundar() -> void:
+	var fundo := _fundo_local()
+	if fundo < -0.02:
+		_raiz.position.y -= fundo + 0.02
 
 
 ## Estocada (lança): recua o braço e estica para a frente com o corpo.
@@ -774,6 +876,43 @@ func _disparo(p: float) -> void:
 	_rot("braco_e", Vector3.BACK, -0.35 * mira)
 	_rot("braco_d", Vector3.RIGHT, (-1.45 + 0.4 * solta) * mira)
 	_rot("braco_d", Vector3.BACK, (0.9 - 0.3 * solta) * mira)
+
+
+## Besta no ombro: os dois braços esticados, cabeça baixa mirando.
+func _pose_mira_besta(k: float, tremor := 0.0) -> void:
+	_rot("tronco", Vector3.UP, 0.2 * k)
+	_rot("braco_d", Vector3.RIGHT, -1.5 * k + tremor)
+	_rot("braco_d", Vector3.BACK, 0.12 * k)
+	_rot("braco_e", Vector3.RIGHT, -1.42 * k)
+	_rot("braco_e", Vector3.BACK, -0.62 * k)
+	_rot("cabeca", Vector3.RIGHT, 0.12 * k)
+	_rot("cabeca", Vector3.UP, 0.15 * k)
+
+
+## Disparo de besta: ergue ao ombro, dispara (coice forte), abaixa e
+## recarrega puxando a corda com a mão esquerda, depois volta a ficar pronto.
+func _disparo_besta(p: float) -> void:
+	var ergue := smoothstep(0.0, 0.16, p) * (1.0 - smoothstep(0.34, 0.46, p))
+	var coice := 0.0
+	if p > 0.2 and p < 0.36:
+		coice = sin((p - 0.2) / 0.16 * PI)
+	var recarga := smoothstep(0.38, 0.48, p) * (1.0 - smoothstep(0.86, 0.98, p))
+	_pose_mira_besta(ergue)
+	# coice: arma e corpo jogados para trás e para cima
+	_rot("braco_d", Vector3.RIGHT, -0.35 * coice)
+	_rot("braco_e", Vector3.RIGHT, -0.3 * coice)
+	_rot("tronco", Vector3.RIGHT, -0.18 * coice)
+	_raiz.position.z -= 0.06 * coice
+	if recarga > 0.0:
+		# besta apontada para o chão, corpo curvado, mão esquerda puxa a corda
+		var puxa := sin(clampf((p - 0.48) / 0.34, 0.0, 1.0) * PI)
+		_rot("tronco", Vector3.RIGHT, 0.3 * recarga)
+		_rot("cabeca", Vector3.RIGHT, 0.25 * recarga)
+		_rot("braco_d", Vector3.RIGHT, -0.35 * recarga)
+		_rot("braco_d", Vector3.BACK, 0.25 * recarga)
+		_rot("braco_e", Vector3.RIGHT, (-1.1 + 0.85 * puxa) * recarga)
+		_rot("braco_e", Vector3.BACK, (-0.5 + 0.25 * puxa) * recarga)
+		_raiz.position.y -= 0.05 * recarga
 
 
 ## Pancada com as duas mãos (martelo, maça): ergue alto e desce com o corpo.
@@ -861,7 +1000,7 @@ func _processar_morte(delta: float) -> void:
 	_t_morte += delta
 	match _fase_morte:
 		1:
-			var pre: float = PRE_MORTE[estilo_morte]
+			var pre: float = 0.04 if super_morte else PRE_MORTE[estilo_morte]
 			var k := clampf(_t_morte / pre, 0.0, 1.0)
 			_aplicar_flash(0.25 + 0.25 * sin(_t_morte * 45.0))
 			var tremor := 0.02 + 0.04 * k
@@ -939,7 +1078,7 @@ func _quebrar() -> void:
 	_raiz.visible = false
 
 	var tamanho := tamanho_voxel
-	if itens.size() > MAX_DESTROCOS or estilo_morte == Morte.DESMORONAR:
+	if itens.size() > (MAX_DESTROCOS * 2 if super_morte else MAX_DESTROCOS) or estilo_morte == Morte.DESMORONAR:
 		var grupos := {}
 		for item in itens:
 			var chave := Vector3i((item[0] as Vector3 / (tamanho * 2.0)).floor())
@@ -954,6 +1093,8 @@ func _quebrar() -> void:
 	centro /= maxf(itens.size(), 1)
 
 	var forca: float = {Morte.DESMONTAR: 1.8, Morte.EXPLODIR: 4.5, Morte.DESMORONAR: 0.8, Morte.DESINTEGRAR: 0.6}[estilo_morte]
+	if super_morte:
+		forca = 9.0
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
@@ -967,6 +1108,8 @@ func _quebrar() -> void:
 		var pos: Vector3 = itens[i][0]
 		var cor: Color = itens[i][1]
 		var dir := (pos - centro).normalized() + Vector3(randf_range(-0.4, 0.4), randf_range(0.3, 0.9), randf_range(-0.4, 0.4))
+		if super_morte:
+			dir += empurrao * randf_range(0.6, 1.6)
 		_pedacos.append({
 			"pos": pos,
 			"vel": dir * randf_range(0.4, 1.0) * forca,
@@ -1031,6 +1174,79 @@ func _simular_destrocos(delta: float) -> void:
 
 func _centro() -> Vector3:
 	return global_position + Vector3(0, 0.8, 0)
+
+
+## Arranca um pedaço do corpo perto de `ponto` (global): abre um buraco na
+## malha da parte mais próxima e devolve os voxels removidos
+## ([posição global, cor]) para virarem lascas voando.
+func abrir_buraco(ponto: Vector3, raio_voxels: float) -> Array:
+	var melhor := INF
+	var parte := ""
+	var idx := -1
+	for nome: String in _partes:
+		var no: Node3D = _partes[nome]
+		if not no.visible or not no.has_meta("grade"):
+			continue
+		var pos: PackedVector3Array = no.get_meta("voxels_pos", PackedVector3Array())
+		var local := no.global_transform.affine_inverse() * ponto
+		for i in pos.size():
+			var d := pos[i].distance_squared_to(local)
+			if d < melhor:
+				melhor = d
+				parte = nome
+				idx = i
+	if parte == "":
+		return []
+	var no2: Node3D = _partes[parte]
+	var posicoes: PackedVector3Array = no2.get_meta("voxels_pos")
+	var cores: PackedColorArray = no2.get_meta("voxels_cor")
+	var centro := posicoes[idx]
+	var raio := raio_voxels * tamanho_voxel
+	# junta com um buraco perto (ou o maior cresce) quando já há 4
+	var lista: Array = _buracos.get(parte, [])
+	var juntou := false
+	for k in lista.size():
+		var b: Vector4 = lista[k]
+		if Vector3(b.x, b.y, b.z).distance_to(centro) < b.w + raio * 0.5:
+			lista[k] = Vector4(b.x, b.y, b.z, maxf(b.w, Vector3(b.x, b.y, b.z).distance_to(centro) + raio * 0.7))
+			juntou = true
+			break
+	if not juntou:
+		if lista.size() >= 4:
+			var b: Vector4 = lista[0]
+			lista[0] = Vector4(b.x, b.y, b.z, b.w + raio * 0.4)
+		else:
+			lista.append(Vector4(centro.x, centro.y, centro.z, raio))
+	_buracos[parte] = lista
+	var malha: MeshInstance3D = no2.get_node_or_null("Malha")
+	if malha:
+		for k in 4:
+			malha.set_instance_shader_parameter("buraco%d" % k, lista[k] if k < lista.size() else Vector4.ZERO)
+	# tira os voxels de dentro do buraco (não voltam a sair ao morrer)
+	var soltos: Array = []
+	var novas_pos := PackedVector3Array()
+	var novas_cor := PackedColorArray()
+	var xf := no2.global_transform
+	for i in posicoes.size():
+		var dentro := false
+		for b: Vector4 in lista:
+			if posicoes[i].distance_to(Vector3(b.x, b.y, b.z)) < b.w:
+				dentro = true
+				break
+		if dentro:
+			soltos.append([xf * posicoes[i], cores[i]])
+		else:
+			novas_pos.append(posicoes[i])
+			novas_cor.append(cores[i])
+	no2.set_meta("voxels_pos", novas_pos)
+	no2.set_meta("voxels_cor", novas_cor)
+	return soltos
+
+
+func definir_miolo(cor: Color) -> void:
+	for m in _malhas:
+		if m.name == "Malha":
+			m.set_instance_shader_parameter("miolo", cor)
 
 
 func _explosao_de_luz() -> void:

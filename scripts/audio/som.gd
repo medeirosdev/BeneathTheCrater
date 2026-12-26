@@ -157,6 +157,10 @@ func musica(ligada: bool) -> void:
 
 
 ## Intensidade do combate (0 = calmo, 1 = luta). A música troca suavemente.
+## Vento extra (nevasca): 0 = normal, 1 = tempestade.
+var vento_extra := 0.0
+
+
 func combate(intensidade: float) -> void:
 	_alvo_combate = clampf(intensidade, 0.0, 1.0)
 
@@ -172,7 +176,7 @@ func _process(delta: float) -> void:
 	if _musica_ligada:
 		alvo_exp = linear_to_db(maxf(0.0001, 0.85 * (1.0 - 0.75 * _combate)))
 		alvo_cmb = linear_to_db(maxf(0.0001, _combate * 0.9))
-		alvo_vento = linear_to_db(0.7)
+		alvo_vento = linear_to_db(0.7 + 1.1 * vento_extra)
 	_mus_exp.volume_db = move_toward(_mus_exp.volume_db, alvo_exp, delta * 30.0)
 	_mus_cmb.volume_db = move_toward(_mus_cmb.volume_db, alvo_cmb, delta * 30.0)
 	_vento.volume_db = move_toward(_vento.volume_db, alvo_vento, delta * 20.0)

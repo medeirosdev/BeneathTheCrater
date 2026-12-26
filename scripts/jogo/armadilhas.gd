@@ -182,6 +182,32 @@ func _ferir_area(a: Dictionary, centro: Vector3, raio: float, dano: int, element
 			m._dano_inimigo(e, maxi(1, roundi(dano * 1.5 * esc)))
 
 
+## Placa pronta com o jogador em cima/perto: a IA corre para pisar nela.
+func placa_para(jogador: Vector3, inimigo: Vector3) -> Vector3:
+	for a in lista:
+		if a["tipo"] != "placa" or a.get("recarga", 0.0) > 0.0 or a.get("armada", -1.0) >= 0.0:
+			continue
+		var p: Vector3 = a["pos"]
+		if Vector2(jogador.x - p.x, jogador.z - p.z).length() < 1.5 and Vector2(inimigo.x - p.x, inimigo.z - p.z).length() < 4.5:
+			return p
+	return Vector3.INF
+
+
+## Espinhos/jato perigosos perto de `p` (para empurrar o jogador para dentro).
+func perigosa_perto(p: Vector3, raio: float) -> Vector3:
+	var melhor := Vector3.INF
+	var menor := raio
+	for a in lista:
+		if a["tipo"] == "placa":
+			continue
+		var q: Vector3 = a["pos"]
+		var d := Vector2(p.x - q.x, p.z - q.z).length()
+		if d < menor and d > 0.4:
+			menor = d
+			melhor = q
+	return melhor
+
+
 func _perto_do_jogador(p: Vector3, d: float) -> bool:
 	return m._dist_chao(p) < d
 

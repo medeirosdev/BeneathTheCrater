@@ -95,6 +95,48 @@ func narrar_andar(andar: Dictionary) -> void:
 			sala_narrada.emit(s["id"]))
 
 
+## Epitáfio de um explorador morto. Devolve na hora um texto montado com o
+## que aconteceu (causa, estilo, o que o Corrompido viu); se o Ollama estiver
+## ativo, pede uma versão melhor e chama `ao_receber` quando chegar.
+func narrar_morte(info: Dictionary, ao_receber: Callable) -> String:
+	var pronto := _epitafio(info)
+	if ativo:
+		var prompt := "%s\n\nEscreva o epitáfio (2 frases curtas, no máximo 30 palavras) do explorador nº %d, que morreu no andar %d (%s), morto por %s. Estilo dele: %s. %s Responda em JSON com o campo texto." % [
+			CONTEXTO, info["n"], info["andar"], info.get("bioma", ""), info["causa"], info["estilo_txt"],
+			"Um explorador corrompido o observava e aprendeu com ele." if info.get("corrompido", false) else ""]
+		_fila.push_front({"chave": "%s|morte|%d|%d" % [VERSAO, info["n"], Time.get_ticks_msec()], "prompt": prompt,
+			"semente": hash([info["n"], info["andar"]]), "schema": {"type": "object", "properties": {"texto": {"type": "string"}}, "required": ["texto"]},
+			"cb": func(d: Dictionary):
+				var t := _limpar(d.get("texto", ""), 180)
+				if _bom(t, 12):
+					ao_receber.call(t)})
+		_proximo()
+	return pronto
+
+
+func _epitafio(info: Dictionary) -> String:
+	var est: Dictionary = info["estilo"]
+	var frases := {
+		"ataque": "Golpeava sem parar. O abismo gosta dos impacientes.",
+		"aparo": "Aparou %d golpes. O último não quis ser aparado." % est.get("aparo", 0),
+		"rola": "Rolou %d vezes pelo gelo. Não foi o bastante." % est.get("rola", 0),
+		"frasco": "Bebeu %d frascos. A sede não salva ninguém." % est.get("frasco", 0),
+		"longe": "Lutava de longe. A morte veio de perto.",
+	}
+	var maior := "ataque"
+	var valor := -1.0
+	for k in frases:
+		var v: float = est.get(k, 0) * (2.0 if k in ["aparo", "frasco", "longe"] else 1.0)
+		if v > valor:
+			valor = v
+			maior = k
+	var inicio := "%s encerrou a descida do explorador nº %d." % [String(info["causa"]).capitalize() if info["causa"] != "armadilha" else "Uma armadilha", info["n"]]
+	var fim: String = frases[maior]
+	if info.get("corrompido", false):
+		fim += " O Corrompido viu tudo. Ele vai lembrar."
+	return inicio + " " + fim
+
+
 ## Texto aproveitável? (sem metalinguagem, sem número de andar, sem inglês óbvio)
 func _bom(texto: String, minimo: int) -> bool:
 	if texto.length() < minimo:

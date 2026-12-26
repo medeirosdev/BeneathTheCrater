@@ -50,6 +50,12 @@ func _init(controle: IAInimigos, mundo: Node, inimigo: Dictionary) -> void:
 	ia = controle
 	m = mundo
 	e = inimigo
+	# ele já te viu lutar: começa com o que você fez até agora na expedição
+	var total := 1.0
+	for k in ["ataque", "aparo", "rola", "frasco", "longe"]:
+		total += m.estilo.get(k, 0)
+	for k in habito:
+		habito[k] = clampf(m.estilo.get(k, 0) / total * 6.0, 0.0, 4.0)
 
 
 # --- Observação -------------------------------------------------------------------

@@ -37,6 +37,16 @@ var armadilhas: Array[Dictionary] = []
 var bioma: Dictionary
 var _tinta := Color(0, 0, 0, 0)
 var _lava: Array[Vector2i] = []
+## Paredes rachadas que escondem passagens: {dir, nos: [Node3D]}
+var paredes_secretas: Array[Dictionary] = []
+## Evento da sala (altar/fonte/prisioneiro), onde fica e seus nós.
+var evento_tipo := ""
+var evento_pos := Vector3.INF
+var evento_nos: Array[Node] = []
+var escuro := false
+## Placas de gelo fino: {c, pos, no, rachas}
+var gelo_fino: Array[Dictionary] = []
+var elevador_pos := Vector3.INF
 
 var _rng := RandomNumberGenerator.new()
 var _ocupadas: Dictionary = {}
@@ -69,6 +79,9 @@ func montar(definicao: Dictionary) -> void:
 			for i in range(r.position.x, r.end.x):
 				for j in range(r.position.y, r.end.y):
 					chao.erase(Vector2i(i, j))
+	escuro = def.get("escuro", false)
+	for c: Vector2i in def.get("gelo_quebrado", []):
+		chao.erase(c)
 	var abismo: bool = def["tipo"] == "ponte"
 	if abismo:
 		_ponte()
@@ -93,6 +106,9 @@ func montar(definicao: Dictionary) -> void:
 	if def["tipo"] in ["salao", "cripta", "cristais", "arena", "forja"] and w * d >= 40:
 		_variacao()
 	_tinta = Color(0, 0, 0, 0)
+	_evento()
+	_gelo_fino()
+	_elevador()
 	_armadilhas()
 	_corpos()
 	_criar_inimigos()
@@ -106,7 +122,11 @@ func centro_celula(i: int, j: int) -> Vector3:
 
 
 func tem_porta(dir: String) -> bool:
-	return def["portas"][dir] != -1
+	return def["portas"][dir] != -1 and not secreta_fechada(dir)
+
+
+func secreta_fechada(dir: String) -> bool:
+	return def.get("secretas", {}).get(dir, false) and not def.get("secretas_abertas", {}).get(dir, false)
 
 
 func pos_porta(dir: String) -> Vector3:
@@ -277,7 +297,9 @@ func _paredes(abismo: bool) -> void:
 		elif i == cx and selada == "n":
 			_por(ModelosVoxel.obter("porta_selada"), Vector3(x, 0, -d - 0.25), 0.0)
 		else:
-			_por(_malha("parede_%d" % (1 + i % 3)), Vector3(x, 0, -d - 0.15), 0.0)
+			var parede := _por(_malha("parede_%d" % (1 + i % 3)), Vector3(x, 0, -d - 0.15), 0.0)
+			if i == cx and secreta_fechada("n"):
+				_marcar_secreta("n", parede, Vector3(x, 0, -d + 0.05), 0.0)
 		# Sul (mureta)
 		if not (i == cx and tem_porta("s")):
 			_por(_malha("mureta_%d" % (1 + i % 3)), Vector3(x, 0, d + 0.15), 180.0)
@@ -288,7 +310,9 @@ func _paredes(abismo: bool) -> void:
 		elif j == cz and selada == "o":
 			_por(ModelosVoxel.obter("porta_selada"), Vector3(-w - 0.25, 0, z), 90.0)
 		else:
-			_por(_malha("parede_%d" % (1 + (j + 1) % 3)), Vector3(-w - 0.15, 0, z), 90.0)
+			var parede := _por(_malha("parede_%d" % (1 + (j + 1) % 3)), Vector3(-w - 0.15, 0, z), 90.0)
+			if j == cz and secreta_fechada("o"):
+				_marcar_secreta("o", parede, Vector3(-w + 0.05, 0, z), 90.0)
 		if not (j == cz and tem_porta("l")):
 			_por(_malha("mureta_%d" % (1 + (j + 2) % 3)), Vector3(w + 0.15, 0, z), -90.0)
 	_por(ModelosVoxel.obter("pilar"), Vector3(-w - 0.2, 0, -d - 0.2), 0.0)
@@ -316,7 +340,7 @@ func _paredes(abismo: bool) -> void:
 		if j != cz:
 			opcoes.append(["o", j])
 	_embaralhar(opcoes)
-	for k in mini(opcoes.size(), 2 + w / 3):
+	for k in mini(opcoes.size(), 0 if escuro else 2 + w / 3):
 		var o: Array = opcoes[k]
 		if o[0] == "n":
 			_tocha(Vector3(centro_celula(o[1], 0).x, 1.6, -d + 0.18), 0.0)
@@ -397,9 +421,10 @@ func _lago(pocas: Array[Rect2i]) -> void:
 		var centro := (centro_celula(r.position.x, r.position.y) + centro_celula(r.end.x - 1, r.end.y - 1)) * 0.5
 		var tam := Vector2(r.size.x * 2.0, r.size.y * 2.0)
 		var chave := "tanque_%d_%d_%d" % [r.size.x, r.size.y, def["id"] % 3]
-		if not _malhas.has(chave):
-			_malhas[chave] = ModelosVoxel.tanque(r.size.x * 20, r.size.y * 20, 90 + def["id"] % 3)
-		_por(_malhas[chave], centro + Vector3(0, -1.0, 0), 0.0)
+		var tanque := malha_em_cache(chave)
+		if tanque == null:
+			tanque = guardar_malha(chave, ModelosVoxel.tanque(r.size.x * 20, r.size.y * 20, 90 + def["id"] % 3))
+		_por(tanque, centro + Vector3(0, -1.0, 0), 0.0)
 		var agua := _agua(tam - Vector2(0.4, 0.4))
 		agua.position = centro + Vector3(0, 0.1, 0)
 		add_child(agua)
@@ -666,6 +691,242 @@ func _armadilhas() -> void:
 		armadilhas.append({"tipo": tipo, "pos": p, "dir": dir, "fase": _rng.randf() * 4.0})
 
 
+# --- Segredos, eventos, gelo fino, elevador -----------------------------------------
+
+## Rachaduras brilhantes e um sopro de neve: dá para desconfiar da parede.
+func _marcar_secreta(dir: String, parede: Node3D, pos: Vector3, rot: float) -> void:
+	var nos: Array[Node] = [parede]
+	var rachas := Node3D.new()
+	rachas.position = pos
+	rachas.rotation_degrees.y = rot
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(0.55, 0.85, 1.0, 0.9)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var pontos := [Vector2(0, 0.2), Vector2(0.25, 0.7), Vector2(-0.1, 1.2), Vector2(0.3, 1.7), Vector2(0.0, 2.2), Vector2(-0.35, 0.9), Vector2(-0.6, 1.4)]
+	for k in pontos.size() - 1:
+		var a: Vector2 = pontos[k]
+		var b: Vector2 = pontos[k + 1] if k != 4 else pontos[1]
+		var seg := MeshInstance3D.new()
+		var bx := BoxMesh.new()
+		bx.size = Vector3(0.05, a.distance_to(b) + 0.05, 0.02)
+		bx.material = mat
+		seg.mesh = bx
+		seg.position = Vector3((a.x + b.x) * 0.5, (a.y + b.y) * 0.5, 0)
+		seg.rotation.z = -atan2(b.x - a.x, b.y - a.y)
+		rachas.add_child(seg)
+	var sopro := CPUParticles3D.new()
+	sopro.amount = 10
+	sopro.lifetime = 2.0
+	sopro.position = Vector3(0, 1.0, 0.1)
+	sopro.direction = Vector3(0, 0.2, 1)
+	sopro.spread = 25.0
+	sopro.initial_velocity_min = 0.3
+	sopro.initial_velocity_max = 0.6
+	sopro.gravity = Vector3.ZERO
+	sopro.mesh = _cubo_brilhante(Color("#dbe8ff"), 0.03, 1.0)
+	rachas.add_child(sopro)
+	add_child(rachas)
+	nos.append(rachas)
+	paredes_secretas.append({"dir": dir, "nos": nos})
+
+
+## Abre a passagem secreta (a Exploracao marca o outro lado).
+func abrir_secreta(dir: String) -> void:
+	if not def.has("secretas_abertas"):
+		def["secretas_abertas"] = {}
+	def["secretas_abertas"][dir] = true
+	for ps in paredes_secretas.duplicate():
+		if ps["dir"] != dir:
+			continue
+		for n: Node in ps["nos"]:
+			if is_instance_valid(n):
+				n.queue_free()
+		paredes_secretas.erase(ps)
+	if dir == "n":
+		_por(_malha("arco"), Vector3(centro_celula(cx, 0).x, 0, -d - 0.25), 0.0)
+	else:
+		_por(_malha("arco"), Vector3(-w - 0.25, 0, centro_celula(0, cz).z), 90.0)
+
+
+func _evento() -> void:
+	var tipo: String = def.get("evento", "")
+	if tipo == "":
+		return
+	var livres := _livres()
+	var c := Vector2i(-1, -1)
+	for l: Vector2i in livres:
+		if l.x > 0 and l.y > 0 and l.x < w - 1 and l.y < d - 1 and _longe_das_chegadas(centro_celula(l.x, l.y), 2.5):
+			c = l
+			break
+	if c.x < 0:
+		return
+	_ocupadas[c] = true
+	evento_pos = centro_celula(c.x, c.y)
+	var usado: bool = def.get("evento_usado", false)
+	evento_tipo = "" if usado else tipo
+	var luz := OmniLight3D.new()
+	luz.omni_range = 4.0
+	luz.position = evento_pos + Vector3(0, 1.4, 0)
+	match tipo:
+		"altar":
+			_bloco(evento_pos + Vector3(0, 0.45, 0), Vector3(1.3, 0.7, 0.8), Color("#3a3036"))
+			_bloco(evento_pos + Vector3(0, 0.85, 0), Vector3(1.5, 0.12, 1.0), Color("#5a2a2e"))
+			_por(ModelosVoxel.obter("velas"), evento_pos + Vector3(0.5, 0.9, 0.2), 0.0)
+			_por(ModelosVoxel.obter("ossos"), evento_pos + Vector3(-0.6, 0.2, 0.6), 30.0)
+			luz.light_color = Color("#ff3a2a")
+			luz.light_energy = 0.4 if usado else 2.0
+			obstaculos.append([Vector2(evento_pos.x, evento_pos.z), 0.75])
+		"fonte":
+			var bacia := MeshInstance3D.new()
+			var cil := CylinderMesh.new()
+			cil.top_radius = 0.75
+			cil.bottom_radius = 0.85
+			cil.height = 0.6
+			var mp := StandardMaterial3D.new()
+			mp.albedo_color = Color("#4a4652")
+			cil.material = mp
+			bacia.mesh = cil
+			bacia.position = evento_pos + Vector3(0, 0.5, 0)
+			add_child(bacia)
+			if not usado:
+				var agua := MeshInstance3D.new()
+				var disco := CylinderMesh.new()
+				disco.top_radius = 0.62
+				disco.bottom_radius = 0.62
+				disco.height = 0.02
+				var ma := StandardMaterial3D.new()
+				ma.albedo_color = Color("#9a4aff")
+				ma.emission_enabled = true
+				ma.emission = Color("#9a4aff")
+				ma.emission_energy_multiplier = 2.5
+				disco.material = ma
+				agua.mesh = disco
+				agua.position = evento_pos + Vector3(0, 0.81, 0)
+				add_child(agua)
+				evento_nos.append(agua)
+			luz.light_color = Color("#a65cff")
+			luz.light_energy = 0.3 if usado else 1.8
+			obstaculos.append([Vector2(evento_pos.x, evento_pos.z), 0.85])
+		"prisioneiro":
+			for x in [-0.5, 0.5]:
+				_bloco(evento_pos + Vector3(x, 1.2, -0.6), Vector3(0.12, 2.4, 0.12), Color("#2a2a30"))
+			if not usado:
+				var preso := ModelosVoxel.rig("explorador")
+				preso.position = evento_pos + Vector3(0, 0.2, 0)
+				preso.rotation.y = PI
+				preso.agachado = true
+				preso.definir_tinta(Color("#8a8a90"), ["cabeca", "tronco"])
+				add_child(preso)
+				evento_nos.append(preso)
+			luz.light_color = Color("#ffcf8a")
+			luz.light_energy = 0.3 if usado else 1.2
+			obstaculos.append([Vector2(evento_pos.x, evento_pos.z), 0.5])
+	add_child(luz)
+	evento_nos.append(luz)
+
+
+func _gelo_fino() -> void:
+	var n: int = def.get("gelo_fino", 0)
+	if n <= 0:
+		return
+	var livres := _livres()
+	for c: Vector2i in livres:
+		if gelo_fino.size() >= n:
+			break
+		var p := centro_celula(c.x, c.y)
+		if not _longe_das_chegadas(p, 2.2):
+			continue
+		_ocupadas[c] = true
+		var semente := gelo_fino.size() % 4
+		var placa := MeshInstance3D.new()
+		placa.mesh = placa_gelo(semente, 0)
+		placa.position = p + Vector3(0, 0.17, 0)
+		add_child(placa)
+		gelo_fino.append({"c": c, "pos": p, "no": placa, "rachas": placa, "semente": semente, "t": 0.0})
+
+
+## Placa de gelo fino em voxels: azul profundo no meio (a água escura lá
+## embaixo aparece), clareando para as bordas, com geada na borda, bolhas
+## presas e veios. nivel 1-2 = rachaduras brancas que se espalham do centro.
+static func placa_gelo(semente: int, nivel: int) -> ArrayMesh:
+	var chave := "gelo_fino_%d_%d" % [semente, nivel]
+	var pronta := malha_em_cache(chave)
+	if pronta:
+		return pronta
+	var v := VoxelBuilder.new(0.1)
+	var fundo := Color("#123049")
+	var meio := Color("#2f6f96")
+	var claro := Color("#86c9e6")
+	var geada := Color("#e4f6ff")
+	var rachas := {}
+	if nivel > 0:
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 900 + semente
+		var ramos := 5 if nivel == 1 else 9
+		for r in ramos:
+			var ang := TAU * r / ramos + rng.randf_range(-0.3, 0.3)
+			var pos := Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+			var passos := rng.randi_range(5, 8) if nivel == 1 else rng.randi_range(8, 11)
+			for k in passos:
+				ang += rng.randf_range(-0.55, 0.55)
+				pos += Vector2(cos(ang), sin(ang))
+				var cel := Vector2i(roundi(pos.x), roundi(pos.y))
+				if absi(cel.x) <= 9 and absi(cel.y) <= 9:
+					rachas[cel] = 1.0 - float(k) / passos
+				# galho curto
+				if nivel == 2 and k > 2 and rng.randf() < 0.25:
+					var g := pos + Vector2(cos(ang + 1.4), sin(ang + 1.4)) * 1.5
+					rachas[Vector2i(roundi(g.x), roundi(g.y))] = 0.4
+	for x in range(-10, 10):
+		for z in range(-10, 10):
+			var borda := maxf(absf(x + 0.5), absf(z + 0.5)) / 10.0
+			var ruido := VoxelBuilder.aleatorio(Vector3i(x, semente, z), 41)
+			var manchas := VoxelBuilder.aleatorio(Vector3i(x / 3, semente, z / 3), 77)
+			var cor := meio.lerp(claro, clampf(pow(borda, 1.6) + (manchas - 0.5) * 0.35, 0.0, 1.0))
+			cor = cor.lerp(fundo, clampf(0.35 - borda, 0.0, 0.35) * manchas)
+			var brilho := 0.05
+			var rug := 0.06
+			if borda > 0.86 and ruido < 0.75 or borda > 0.95:
+				cor = geada.lerp(claro, ruido * 0.4)
+				rug = 0.5
+			elif ruido > 0.96:
+				cor = Color("#d8f3ff")  # bolha presa
+				brilho = 0.25
+			var c2 := Vector2i(x, z)
+			if rachas.has(c2):
+				cor = Color("#f2fbff").lerp(Color("#9fe6ff"), 1.0 - rachas[c2])
+				brilho = 0.35 + 0.3 * rachas[c2]
+				rug = 0.4
+			v.por(Vector3i(x, 1, z), cor, brilho, rug)
+			v.por(Vector3i(x, 0, z), fundo.lerp(meio, 0.3 * ruido), 0.0, 0.1)
+	return guardar_malha(chave, v.construir(false))
+
+
+func _elevador() -> void:
+	if not def.get("elevador", false):
+		return
+	var c := Vector2i(1, 1)
+	for l: Vector2i in [Vector2i(1, 1), Vector2i(w - 2, 1), Vector2i(1, d - 2), Vector2i(2, 1)]:
+		if chao.has(l) and not _ocupadas.has(l) and l.x != cx and l.y != cz:
+			c = l
+			break
+	_ocupadas[c] = true
+	elevador_pos = centro_celula(c.x, c.y)
+	_bloco(elevador_pos + Vector3(0, 0.32, 0), Vector3(1.6, 0.14, 1.6), Color("#3a3c44"))
+	_bloco(elevador_pos + Vector3(0, 0.4, 0), Vector3(1.4, 0.03, 1.4), Color("#6a5a3a"))
+	for o in [Vector3(-0.75, 0, -0.75), Vector3(0.75, 0, -0.75), Vector3(-0.75, 0, 0.75), Vector3(0.75, 0, 0.75)]:
+		_bloco(elevador_pos + o + Vector3(0, 4.0, 0), Vector3(0.05, 7.5, 0.05), Color("#22242a"))
+	_bloco(elevador_pos + Vector3(0.9, 0.8, 0), Vector3(0.1, 0.9, 0.1), Color("#5a4a3a"))
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ffd36b")
+	luz.light_energy = 1.0
+	luz.omni_range = 3.0
+	luz.position = elevador_pos + Vector3(0, 1.6, 0)
+	add_child(luz)
+	obstaculos.append([Vector2(elevador_pos.x + 0.9, elevador_pos.z), 0.2])
+
+
 ## Corpos de exploradores que morreram nesta sala (eles ficam).
 func _corpos() -> void:
 	for c in def["corpos"]:
@@ -711,7 +972,8 @@ func _itens() -> void:
 		var luz: OmniLight3D = null
 		if not b["aberto"]:
 			luz = OmniLight3D.new()
-			luz.light_color = Color("#ffc65a")
+			# o mímico brilha num tom um pouco mais quente (dá para desconfiar)
+			luz.light_color = Color("#ffa04a") if b.get("mimico", false) else Color("#ffc65a")
 			luz.light_energy = 1.4
 			luz.omni_range = 2.2
 			luz.position = p + Vector3(0, 0.9, 0)
@@ -779,6 +1041,9 @@ func loja() -> Array:
 				lista.append(Itens.gerar(rng, andar, 0, base))
 		for i in 4:
 			lista.append(Itens.gerar(rng, andar, 1))
+		var consumiveis := ["bomba_gelo", "bomba_brasa", "facas", "oleo_brasa", "pedra_amolar", "tonico_ferro", "po_eco", "sinalizador", "bandagem", "isca"]
+		for i in 3:
+			lista.append(Itens.consumivel(consumiveis[rng.randi() % consumiveis.size()]))
 		def["loja"] = lista
 	return def["loja"]
 
@@ -911,7 +1176,7 @@ func _criar_inimigos() -> void:
 				pos = p
 				k += tentativa + 1
 				break
-		if nome == "golem_meteorito" and def["tipo"] == "escada":
+		if indice == 0 and def["tipo"] == "escada":
 			var lado := "n" if not tem_porta("n") else "o"
 			pos = pos_porta(lado) - _normal_porta(lado) * 2.2
 		rig.position = pos + Vector3(0, 0.2, 0)
@@ -955,6 +1220,7 @@ func _fogueira(p: Vector3) -> void:
 	luz.light_energy = 3.0
 	luz.omni_range = 8.0
 	luz.shadow_enabled = true
+	luz.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
 	luz.position = p + Vector3(0, 0.9, 0)
 	add_child(luz)
 	_luzes_fogo.append(luz)
@@ -1030,16 +1296,37 @@ func _cubo_brilhante(cor: Color, tamanho: float, energia: float) -> BoxMesh:
 
 ## Malhas compartilhadas entre salas (geradas uma vez só).
 static func _malha(chave: String) -> ArrayMesh:
-	if not _malhas.has(chave):
-		var partes := chave.split("_")
-		var n := partes[-1].to_int() if partes.size() > 1 else 1
-		match partes[0]:
-			"chao": _malhas[chave] = ModelosVoxel.chao_pedra(n)
-			"borda": _malhas[chave] = ModelosVoxel.chao_borda(n)
-			"parede": _malhas[chave] = ModelosVoxel.parede_pedra(n)
-			"mureta": _malhas[chave] = ModelosVoxel.parede_baixa(n)
-			_: _malhas[chave] = ModelosVoxel.obter(chave)
-	return _malhas[chave]
+	var m := malha_em_cache(chave)
+	if m != null:
+		return m
+	var partes := chave.split("_")
+	var n := partes[-1].to_int() if partes.size() > 1 else 1
+	match partes[0]:
+		"chao": m = ModelosVoxel.chao_pedra(n)
+		"borda": m = ModelosVoxel.chao_borda(n)
+		"parede": m = ModelosVoxel.parede_pedra(n)
+		"mureta": m = ModelosVoxel.parede_baixa(n)
+		_: m = ModelosVoxel.obter(chave)
+	return guardar_malha(chave, m)
+
+
+## Cache de malhas compartilhado com o pré-aquecimento (thread).
+static func malha_em_cache(chave: String) -> ArrayMesh:
+	PreAquecer.trava.lock()
+	var m: ArrayMesh = _malhas.get(chave)
+	PreAquecer.trava.unlock()
+	return m
+
+
+## Guarda (se ninguém guardou antes) e devolve a malha do cache.
+static func guardar_malha(chave: String, m: ArrayMesh) -> ArrayMesh:
+	PreAquecer.trava.lock()
+	if _malhas.has(chave):
+		m = _malhas[chave]
+	else:
+		_malhas[chave] = m
+	PreAquecer.trava.unlock()
+	return m
 
 
 static func _agua(tamanho: Vector2) -> MeshInstance3D:

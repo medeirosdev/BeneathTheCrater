@@ -11,6 +11,7 @@ extends RefCounted
 ##   bolsa    -> equipada: capacidade e peso do golpe
 ##   capacete -> equipado: luz, defesa, vida
 ##   amuleto  -> equipado: efeitos variados
+##   consumivel -> vai no CINTO (teclas 1, 2, 3); tem cargas e some ao acabar
 ##
 ## Combinações: 25 bases x 8 materiais x 12 prefixos x 12 sufixos x 5 raridades,
 ## mais os lendários únicos.
@@ -45,6 +46,13 @@ const BASES := {
 	"cajado": {"nome": "Cajado", "g": "m", "cat": "arma", "stats": {"dano": 1.0, "fogo": 0.5, "gelo": 0.5}},
 	"maca": {"nome": "Maça", "g": "f", "cat": "arma", "stats": {"dano": 2.0, "critico": 0.08}},
 	"arco": {"nome": "Arco", "g": "m", "cat": "arma", "stats": {"dano": 1.5, "alcance": 1.0}},
+	"montante": {"nome": "Montante", "g": "m", "cat": "arma", "duas_maos": true, "stats": {"dano": 4.0, "alcance": 0.5, "ataque": -0.15}, "texto": "Duas mãos: golpes largos e lentos. Não dá para beber no meio do combo."},
+	"marreta": {"nome": "Marreta", "g": "f", "cat": "arma", "duas_maos": true, "stats": {"dano": 5.0, "ataque": -0.25, "meteoro": 0.5}, "texto": "Duas mãos: esmaga a postura. Não dá para beber no meio do combo."},
+	"cimitarra": {"nome": "Cimitarra", "g": "f", "cat": "arma", "stats": {"dano": 2.0, "critico": 0.08, "ataque": 0.06}, "texto": "Curva e rápida: cortes largos que encadeiam."},
+	"tridente": {"nome": "Tridente", "g": "m", "cat": "arma", "stats": {"dano": 2.0, "alcance": 0.7}, "texto": "Três pontas, três estocadas seguidas, de longe."},
+	"mangual": {"nome": "Mangual", "g": "m", "cat": "arma", "stats": {"dano": 3.0, "ataque": -0.1}, "texto": "A bola gira na corrente e acerta tudo em volta."},
+	"garras": {"nome": "Garras", "g": "f", "cat": "arma", "stats": {"dano": 1.0, "ataque": 0.22, "roubo": 0.04}, "texto": "Golpes curtos e muito rápidos. Fazem sangrar vida de volta."},
+	"besta": {"nome": "Besta", "g": "f", "cat": "arma", "stats": {"dano": 3.0, "alcance": 1.0, "ataque": -0.1}, "texto": "Lenta para recarregar. O virote atravessa todo mundo."},
 	# Essências (elemento puro)
 	"brasa_viva": {"nome": "Brasa Viva", "g": "f", "cat": "essencia", "stats": {"fogo": 1.0}, "texto": "Ainda quente depois de séculos no gelo."},
 	"cristal_gelo": {"nome": "Cristal de Gelo", "g": "m", "cat": "essencia", "stats": {"gelo": 1.0}, "texto": "Frio que morde através da luva."},
@@ -55,16 +63,32 @@ const BASES := {
 	"bolsa_couro": {"nome": "Bolsa de Couro", "g": "f", "cat": "bolsa", "stats": {"capacidade": 5.0, "dano": 0.5}},
 	"mochila": {"nome": "Mochila Reforçada", "g": "f", "cat": "bolsa", "stats": {"capacidade": 6.0, "dano": 1.0, "velocidade": -0.05}},
 	"alforje": {"nome": "Alforje", "g": "m", "cat": "bolsa", "stats": {"capacidade": 7.0, "dano": 1.0, "ataque": -0.08}},
+	"bandoleira": {"nome": "Bandoleira", "g": "f", "cat": "bolsa", "stats": {"capacidade": 5.0, "velocidade": 0.06}},
 	# Capacetes
 	"capacete_minerador": {"nome": "Capacete de Minerador", "g": "m", "cat": "capacete", "stats": {"luz": 2.0, "defesa": 1.0}},
 	"elmo": {"nome": "Elmo", "g": "m", "cat": "capacete", "stats": {"defesa": 2.0}},
 	"capuz_peles": {"nome": "Capuz de Peles", "g": "m", "cat": "capacete", "stats": {"vida": 2.0, "gelo": 0.5}},
 	"mascara_visor": {"nome": "Máscara de Visor", "g": "f", "cat": "capacete", "stats": {"critico": 0.08, "luz": 1.0}},
+	"elmo_chifres": {"nome": "Elmo de Chifres", "g": "m", "cat": "capacete", "stats": {"dano": 1.0, "defesa": 1.0}},
+	"capuz_sombrio": {"nome": "Capuz Sombrio", "g": "m", "cat": "capacete", "stats": {"critico": 0.06, "velocidade": 0.05}, "texto": "Abafa os passos de quem o veste."},
 	# Amuletos
 	"amuleto": {"nome": "Amuleto", "g": "m", "cat": "amuleto", "stats": {"vida": 1.0}},
 	"talisma": {"nome": "Talismã", "g": "m", "cat": "amuleto", "stats": {"defesa": 1.0}},
 	"medalhao": {"nome": "Medalhão", "g": "m", "cat": "amuleto", "stats": {"critico": 0.05}},
 	"anel": {"nome": "Anel", "g": "m", "cat": "amuleto", "stats": {"ataque": 0.06}},
+	"presa": {"nome": "Presa", "g": "f", "cat": "amuleto", "stats": {"roubo": 0.06}},
+	"bussola": {"nome": "Bússola", "g": "f", "cat": "amuleto", "stats": {"luz": 1.0, "alcance": 0.2}, "texto": "A agulha treme perto de paredes ocas."},
+	# Consumíveis (cinto): "cargas" = quantos usos; "uso" = o que faz no jogo
+	"bomba_gelo": {"nome": "Bomba de Gelo", "g": "f", "cat": "consumivel", "cargas": 2, "preco": 26, "uso": "arremesso", "stats": {}, "texto": "Arremesse no mouse: congela tudo num raio de 2 m."},
+	"bomba_brasa": {"nome": "Bomba de Brasa", "g": "f", "cat": "consumivel", "cargas": 2, "preco": 26, "uso": "arremesso", "stats": {}, "texto": "Arremesse no mouse: explode em chamas que queimam."},
+	"facas": {"nome": "Facas de Arremesso", "g": "f", "cat": "consumivel", "cargas": 6, "preco": 18, "uso": "tiro", "stats": {}, "texto": "Rápidas: interrompem magos e atiradores de longe."},
+	"oleo_brasa": {"nome": "Óleo de Brasa", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 30, "uso": "buff", "stats": {}, "texto": "Unta a arma e a bolsa: golpes queimam por 25 s."},
+	"pedra_amolar": {"nome": "Pedra de Amolar", "g": "f", "cat": "consumivel", "cargas": 1, "preco": 28, "uso": "buff", "stats": {}, "texto": "+50% de dano e de postura por 20 s."},
+	"tonico_ferro": {"nome": "Tônico de Ferro", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 34, "uso": "buff", "stats": {}, "texto": "Metade do dano recebido por 15 s."},
+	"po_eco": {"nome": "Pó de Eco", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 24, "uso": "buff", "stats": {}, "texto": "Uma nuvem: os inimigos perdem você de vista."},
+	"sinalizador": {"nome": "Sinalizador", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 16, "uso": "buff", "stats": {}, "texto": "Ilumina a sala inteira por 60 s (escuro e nevasca)."},
+	"bandagem": {"nome": "Bandagem", "g": "f", "cat": "consumivel", "cargas": 2, "preco": 20, "uso": "buff", "stats": {}, "texto": "Cura 3 de vida aos poucos, sem gastar frasco."},
+	"isca": {"nome": "Isca de Carne", "g": "f", "cat": "consumivel", "cargas": 1, "preco": 14, "uso": "arremesso", "stats": {}, "texto": "Arremesse: os bichos correm até ela por 6 s."},
 }
 
 ## Materiais de armas, capacetes e amuletos (tier pela profundidade).
@@ -132,6 +156,10 @@ const UNICOS := [
 	{"base": "anel", "material": "osso_abismo", "nome": "Olho Arrancado do Abismo", "stats": {"abismo": 3.0, "critico": 0.15, "roubo": 0.1}, "texto": "Pisca quando você não está olhando."},
 	{"base": "picareta", "material": "meteorito", "nome": "Picareta dos Primeiros Mineiros", "stats": {"dano": 4.0, "meteoro": 2.0, "luz": 1.0}, "texto": "Cavou a primeira galeria da cratera."},
 	{"base": "arco", "material": "osso_abismo", "nome": "Arco do Vigia Caído", "stats": {"dano": 3.0, "abismo": 2.0, "critico": 0.15}, "texto": "A corda é feita de algo que ainda respira."},
+	{"base": "besta", "material": "meteorito", "nome": "Besta do Último Vigia", "stats": {"dano": 6.0, "meteoro": 2.0, "alcance": 1.5}, "texto": "Cada virote cai como um pedaço do céu."},
+	{"base": "garras", "material": "osso_abismo", "nome": "Garras da Coisa", "stats": {"dano": 2.0, "abismo": 2.0, "roubo": 0.2, "ataque": 0.3}, "texto": "Arrancadas de algo que ainda procura por elas."},
+	{"base": "mangual", "material": "gelo_eterno", "nome": "Mangual da Geada Viva", "stats": {"dano": 5.0, "gelo": 3.0}, "texto": "A bola nunca derrete."},
+	{"base": "bussola", "material": "prata", "nome": "Bússola do Cartógrafo", "stats": {"luz": 2.0, "critico": 0.08}, "poder": "revela_segredos", "texto": "Aponta para o que foi escondido."},
 	{"base": "cajado", "material": "gelo_eterno", "nome": "Cajado da Aurora Congelada", "stats": {"dano": 2.0, "gelo": 2.0, "fogo": 2.0}, "texto": "Fogo e gelo presos no mesmo cristal."},
 ]
 
@@ -149,9 +177,13 @@ static func saco_inicial() -> Dictionary:
 	return _montar("saco_lona", "lona", 0, [], [], 0)
 
 
+## Arma escolhida no menu para começar (espada, arco ou besta).
+static var base_inicial := "arco"
+
+
 ## A arma que todo explorador leva na mão ao descer.
 static func arma_inicial() -> Dictionary:
-	return _montar("espada", "ferro_velho", 0, [], [], 0)
+	return _montar(base_inicial, "ferro_velho", 0, [], [], 0)
 
 
 ## Sorteia um item. `andar` aumenta material e raridade; `bonus` puxa a
@@ -164,6 +196,8 @@ static func gerar(rng: RandomNumberGenerator, andar := 1, bonus := 0, so_base :=
 	if base == "":
 		base = _sortear_base(rng)
 	var cat: String = BASES[base]["cat"]
+	if cat == "consumivel":
+		return consumivel(base)
 	var material := ""
 	if cat == "bolsa":
 		material = _sortear_material(rng, TECIDOS, andar)
@@ -186,6 +220,16 @@ static func gerar(rng: RandomNumberGenerator, andar := 1, bonus := 0, so_base :=
 	return _montar(base, material, raridade, prefixos, sufixos, rng.randi())
 
 
+## Um consumível novo (cheio de cargas).
+static func consumivel(base: String) -> Dictionary:
+	var b: Dictionary = BASES[base]
+	return {
+		"base": base, "categoria": "consumivel", "material": "", "raridade": 0,
+		"nome": b["nome"], "afixos": [], "stats": {}, "cargas": b["cargas"],
+		"preco": b["preco"], "texto": b.get("texto", ""), "poder": "",
+	}
+
+
 static func _sortear_raridade(rng: RandomNumberGenerator, andar: int, bonus: int) -> int:
 	var pesos: Array[float] = []
 	var total := 0.0
@@ -204,7 +248,7 @@ static func _sortear_raridade(rng: RandomNumberGenerator, andar: int, bonus: int
 static func _sortear_base(rng: RandomNumberGenerator) -> String:
 	# armas e essências são mais comuns que equipamentos
 	var x := rng.randf()
-	var cat := "arma" if x < 0.4 else ("essencia" if x < 0.62 else ("capacete" if x < 0.76 else ("amuleto" if x < 0.9 else "bolsa")))
+	var cat := "arma" if x < 0.34 else ("essencia" if x < 0.52 else ("consumivel" if x < 0.72 else ("capacete" if x < 0.82 else ("amuleto" if x < 0.92 else "bolsa"))))
 	var opcoes: Array = []
 	for b: String in BASES:
 		if BASES[b]["cat"] == cat and b != "saco_lona":
@@ -329,6 +373,9 @@ static func poder(item: Dictionary) -> float:
 ## Linhas de stats para o cartão do item: ["+2 dano", "+8% crítico", ...]
 static func linhas(item: Dictionary) -> Array[String]:
 	var lista: Array[String] = []
+	if categoria(item) == "consumivel":
+		lista.append("%d carga%s" % [item.get("cargas", 1), "" if item.get("cargas", 1) == 1 else "s"])
+		return lista
 	for k: String in STATS_NOMES:
 		if not item["stats"].has(k):
 			continue
@@ -346,6 +393,7 @@ static func linhas(item: Dictionary) -> Array[String]:
 	match item.get("poder", ""):
 		"revela_mapa": lista.append("Revela o mapa do andar")
 		"segunda_chance": lista.append("Recusa a morte uma vez")
+		"revela_segredos": lista.append("Mostra passagens secretas no mapa")
 	return lista
 
 
@@ -355,4 +403,5 @@ static func nome_categoria(item: Dictionary) -> String:
 		"essencia": return "Essência · vai na bolsa"
 		"bolsa": return "Bolsa · equipar"
 		"capacete": return "Capacete · equipar"
+		"consumivel": return "Consumível · cinto [1] [2] [3]"
 		_: return "Amuleto · equipar"

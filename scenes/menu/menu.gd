@@ -10,6 +10,8 @@ var _chamas: Array[Node3D] = []
 var _luz_fogo: OmniLight3D
 var _botoes: VBoxContainer
 var _painel_seed: PanelContainer
+var _painel_arma: PanelContainer
+var _seed_pendente := 0
 var _campo_seed: LineEdit
 var _controles: PanelContainer
 var _fade: ColorRect
@@ -27,7 +29,9 @@ func _ready() -> void:
 	_criar_cenario()
 	_criar_ui()
 	if not _captura.is_empty():
-		get_viewport().gui_disable_input = true  # teclas de fora não apertam botões
+		get_viewport().gui_disable_input = true
+		if "--painel=arma" in OS.get_cmdline_user_args():
+			_escolher_arma(0)  # teclas de fora não apertam botões
 
 
 # --- Cenário ------------------------------------------------------------------
@@ -184,38 +188,79 @@ func _criar_ui() -> void:
 	sombra.stretch_mode = TextureRect.STRETCH_SCALE
 	raiz.add_child(sombra)
 
+	# vinheta: escurece as bordas, foco no fogo
+	var vinheta := TextureRect.new()
+	var gv := Gradient.new()
+	gv.offsets = PackedFloat32Array([0.0, 0.6, 1.0])
+	gv.colors = PackedColorArray([Color(0, 0, 0, 0), Color(0, 0, 0, 0.15), Color(0, 0, 0, 0.8)])
+	var tv := GradientTexture2D.new()
+	tv.gradient = gv
+	tv.fill = GradientTexture2D.FILL_RADIAL
+	tv.fill_from = Vector2(0.55, 0.5)
+	tv.fill_to = Vector2(1.1, 1.1)
+	vinheta.texture = tv
+	vinheta.set_anchors_preset(Control.PRESET_FULL_RECT)
+	vinheta.stretch_mode = TextureRect.STRETCH_SCALE
+	vinheta.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	raiz.add_child(vinheta)
+
 	var coluna := VBoxContainer.new()
 	coluna.set_anchors_preset(Control.PRESET_LEFT_WIDE)
-	coluna.offset_left = 110
-	coluna.offset_right = 800
-	coluna.offset_top = 150
+	coluna.offset_left = 120
+	coluna.offset_right = 820
+	coluna.offset_top = 130
 	coluna.offset_bottom = -60
-	coluna.add_theme_constant_override("separation", 6)
+	coluna.add_theme_constant_override("separation", 4)
 	raiz.add_child(coluna)
 
-	var titulo := EstiloUI.rotulo("BENEATH\nTHE CRATER", 92, Color("#f1e6cc"))
-	titulo.add_theme_constant_override("line_spacing", -18)
-	titulo.add_theme_constant_override("outline_size", 14)
+	var sobre := EstiloUI.rotulo("UM ROGUELIKE  ·  ABAIXO DA CRATERA", 15, EstiloUI.LARANJA)
+	sobre.add_theme_font_override("font", EstiloUI.fonte_espacada())
+	coluna.add_child(sobre)
+	var titulo := EstiloUI.titulo("Beneath\nthe Crater", 108, Color("#f3e9d2"))
+	titulo.add_theme_constant_override("line_spacing", -34)
 	coluna.add_child(titulo)
-	coluna.add_child(EstiloUI.rotulo("ABAIXO DA CRATERA", 22, EstiloUI.LARANJA))
-	var lore := EstiloUI.rotulo("O céu caiu e o mundo congelou. Os sobreviventes vivem\ndentro da cratera. Os andares de baixo estão selados.\nPoucos escolhidos descem. Você é o próximo.", 19, Color("#a9b2c2"))
+	coluna.add_child(EstiloUI.ornamento(430))
+	var lore := EstiloUI.titulo("O céu caiu e o mundo congelou. Os andares de baixo\nestão selados. Poucos descem. Você é o próximo.", 23, Color("#b7bccb"), "italico")
+	lore.add_theme_constant_override("outline_size", 4)
 	coluna.add_child(lore)
 	var espaco := Control.new()
-	espaco.custom_minimum_size = Vector2(0, 36)
+	espaco.custom_minimum_size = Vector2(0, 30)
 	coluna.add_child(espaco)
 
 	_botoes = VBoxContainer.new()
-	_botoes.add_theme_constant_override("separation", 2)
+	_botoes.add_theme_constant_override("separation", 0)
 	coluna.add_child(_botoes)
-	_botao("Nova expedição", _nova_expedicao.bind(0))
+	_botao("Nova expedição", _escolher_arma.bind(0))
 	_botao("Expedição com seed", _abrir_seed)
 	_botao("Bestiário", _ir.bind("res://scenes/vitrine/bestiario.tscn"))
 	_botao("Arsenal", _ir.bind("res://scenes/vitrine/arsenal.tscn"))
 	_botao("Vitrine", _ir.bind("res://scenes/vitrine/vitrine.tscn"))
 	_botao("Controles", _alternar_controles)
 	_botao("Sair", get_tree().quit)
+	# entrada em cascata
+	for k in _botoes.get_child_count():
+		var b: Control = _botoes.get_child(k)
+		b.modulate.a = 0.0
+		var tw := b.create_tween()
+		tw.tween_interval(0.9 + 0.07 * k)
+		tw.tween_property(b, "modulate:a", 1.0, 0.45)
+	for k in 4:
+		var c: Control = coluna.get_child(k)
+		c.modulate.a = 0.0
+		var tw2 := c.create_tween()
+		tw2.tween_interval(0.3 + 0.12 * k)
+		tw2.tween_property(c, "modulate:a", 1.0, 0.8)
 
-	var versao := EstiloUI.rotulo("protótipo v0.1  ·  roguelike voxel  ·  Godot 4.8", 15, EstiloUI.TEXTO_FRACO)
+	var dicas := EstiloUI.rotulo("↑ ↓  escolher     Enter  confirmar     Esc  voltar", 14, EstiloUI.TEXTO_FRACO)
+	dicas.add_theme_font_override("font", EstiloUI.fonte_espacada())
+	dicas.set_anchors_preset(Control.PRESET_BOTTOM_LEFT)
+	dicas.offset_left = 124
+	dicas.offset_top = -52
+	dicas.offset_right = 900
+	dicas.offset_bottom = -24
+	raiz.add_child(dicas)
+
+	var versao := EstiloUI.rotulo("protótipo v0.2", 14, Color(1, 1, 1, 0.3))
 	versao.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
 	versao.offset_left = -520
 	versao.offset_top = -48
@@ -235,15 +280,46 @@ func _criar_ui() -> void:
 	var caixa := VBoxContainer.new()
 	caixa.add_theme_constant_override("separation", 14)
 	_painel_seed.add_child(caixa)
-	caixa.add_child(EstiloUI.rotulo("SEED DA EXPEDIÇÃO", 28, EstiloUI.AMBAR))
+	caixa.add_child(EstiloUI.titulo("Seed da expedição", 34, Color("#f1e6cc")))
+	caixa.add_child(EstiloUI.ornamento(300))
 	caixa.add_child(EstiloUI.rotulo("A mesma seed gera sempre o mesmo mapa, inimigos e itens.", 16, EstiloUI.TEXTO_FRACO))
 	_campo_seed = LineEdit.new()
 	_campo_seed.placeholder_text = "ex.: 1234"
-	_campo_seed.text_submitted.connect(func(t: String): _nova_expedicao(_seed_de(t)))
+	_campo_seed.text_submitted.connect(func(t: String): _escolher_arma(_seed_de(t)))
 	caixa.add_child(_campo_seed)
 	caixa.add_child(EstiloUI.rotulo("Enter para descer  ·  Esc para voltar", 16, EstiloUI.TEXTO_FRACO))
 	_painel_seed.visible = false
 	raiz.add_child(_painel_seed)
+
+	# painel: arma inicial
+	_painel_arma = PanelContainer.new()
+	_painel_arma.add_theme_stylebox_override("panel", EstiloUI.painel())
+	_painel_arma.set_anchors_preset(Control.PRESET_CENTER)
+	_painel_arma.offset_left = -340
+	_painel_arma.offset_right = 340
+	_painel_arma.offset_top = -150
+	_painel_arma.offset_bottom = 140
+	var caixa_a := VBoxContainer.new()
+	caixa_a.add_theme_constant_override("separation", 6)
+	_painel_arma.add_child(caixa_a)
+	caixa_a.add_child(EstiloUI.titulo("Escolha sua arma", 38, Color("#f1e6cc")))
+	caixa_a.add_child(EstiloUI.ornamento(320))
+	for op: Array in [
+		["arco", "Arco", "À distância. Puxe e solte no ponto certo; segurar demais treme."],
+		["espada", "Espada", "Corpo a corpo. Corte, varrida larga e estocada longa."],
+	]:
+		var b := EstiloUI.botao(op[1], _nova_com_arma.bind(op[0]), 30)
+		caixa_a.add_child(b)
+		var d := EstiloUI.rotulo(op[2], 16, EstiloUI.TEXTO_FRACO)
+		d.add_theme_font_override("font", EstiloUI.fonte("ui_regular"))
+		var margem := MarginContainer.new()
+		margem.add_theme_constant_override("margin_left", 34)
+		margem.add_theme_constant_override("margin_bottom", 8)
+		margem.add_child(d)
+		caixa_a.add_child(margem)
+	caixa_a.add_child(EstiloUI.rotulo("Esc para voltar", 14, EstiloUI.TEXTO_FRACO))
+	_painel_arma.visible = false
+	raiz.add_child(_painel_arma)
 
 	_controles = EstiloUI.painel_controles()
 	_controles.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
@@ -265,12 +341,7 @@ func _criar_ui() -> void:
 
 
 func _botao(texto: String, acao: Callable) -> void:
-	var b := Button.new()
-	b.text = texto
-	b.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	b.pressed.connect(acao)
-	b.mouse_entered.connect(b.grab_focus)
-	_botoes.add_child(b)
+	_botoes.add_child(EstiloUI.botao(texto, acao, 32))
 
 
 func _seed_de(texto: String) -> int:
@@ -280,6 +351,19 @@ func _seed_de(texto: String) -> int:
 	if texto.is_valid_int():
 		return absi(texto.to_int()) % 1000000000
 	return absi(hash(texto)) % 1000000  # palavras viram seed também
+
+
+func _escolher_arma(semente: int) -> void:
+	_seed_pendente = semente
+	_painel_seed.visible = false
+	_controles.visible = false
+	_painel_arma.visible = true
+	(_painel_arma.get_child(0).get_child(2) as Button).grab_focus()
+
+
+func _nova_com_arma(base: String) -> void:
+	Itens.base_inicial = base
+	_nova_expedicao(_seed_pendente)
 
 
 func _nova_expedicao(semente: int) -> void:
@@ -307,7 +391,10 @@ func _ir(cena: String) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("ui_cancel"):
-		if _painel_seed.visible:
+		if _painel_arma.visible:
+			_painel_arma.visible = false
+			(_botoes.get_child(0) as Button).grab_focus()
+		elif _painel_seed.visible:
 			_painel_seed.visible = false
 			(_botoes.get_child(1) as Button).grab_focus()
 		elif _controles.visible:

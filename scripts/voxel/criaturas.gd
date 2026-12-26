@@ -31,6 +31,10 @@ const INFO := {
 	# Entidades
 	"eco_perdido": {"titulo": "Eco Perdido", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.8, "morte": M.DESINTEGRAR, "cor": Color("#9ff0ff")},
 	"olho_abismo": {"titulo": "Olho do Abismo", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.7, "morte": M.DESINTEGRAR, "cor": Color("#ffb02e")},
+	"forjador_brasa": {"titulo": "O Forjador de Brasa", "grupo": "Golens", "loc": L.BIPEDE, "vel": 0.55, "morte": M.DESMORONAR, "cor": Color("#ff6a2a")},
+	"rainha_cristal": {"titulo": "A Rainha de Cristal", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 0.8, "morte": M.EXPLODIR, "cor": Color("#8fe3ff")},
+	"coisa_abismo": {"titulo": "A Coisa do Abismo", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.6, "morte": M.DESINTEGRAR, "cor": Color("#b06aff")},
+	"mimico": {"titulo": "Mímico", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 1.1, "morte": M.DESMONTAR, "cor": Color("#ffc65a")},
 	"explorador_corrompido": {"titulo": "O Corrompido", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 1.0, "morte": M.EXPLODIR, "cor": Color("#b06aff")},
 	"explorador_caido": {"titulo": "Explorador Caído", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 0.6, "morte": M.DESMONTAR, "cor": Color("#ff5a3a")},
 }
@@ -74,6 +78,10 @@ static func builder(nome: String) -> VoxelBuilder:
 		"olho_abismo": return olho_abismo()
 		"explorador_caido": return explorador_caido()
 		"explorador_corrompido": return explorador_corrompido()
+		"forjador_brasa": return forjador_brasa()
+		"rainha_cristal": return rainha_cristal()
+		"coisa_abismo": return coisa_abismo()
+		"mimico": return mimico()
 	push_error("Criatura desconhecida: %s" % nome)
 	return VoxelBuilder.new(S)
 
@@ -117,9 +125,23 @@ static func explorador() -> VoxelBuilder:
 
 	v.parte("tronco", Vector3(0, 5, 0))
 	v.caixa(Vector3i(-4, 5, -2), Vector3i(3, 11, 1), traje)
+	# cantos chanfrados: o tronco deixa de ser um tijolo
+	for x in [-4, 3]:
+		for z in [-2, 1]:
+			v.esvaziar(Vector3i(x, 5, z), Vector3i(x, 11, z))
+	v.esvaziar(Vector3i(-4, 11, -2), Vector3i(-4, 11, 1))
+	v.esvaziar(Vector3i(3, 11, -2), Vector3i(3, 11, 1))
+	# peito levemente mais largo que a cintura
+	v.caixa(Vector3i(-3, 8, 2), Vector3i(2, 10, 2), traje)
+	v.caixa(Vector3i(-2, 11, -2), Vector3i(1, 11, 2), traje_esc)
 	# cinto laranja: a cor que identifica o explorador de longe
-	v.caixa(Vector3i(-4, 6, -2), Vector3i(3, 6, 1), laranja)
+	v.caixa(Vector3i(-4, 6, -1), Vector3i(3, 6, 0), laranja)
+	v.caixa(Vector3i(-3, 6, -2), Vector3i(2, 6, 1), laranja)
 	v.caixa(Vector3i(-1, 6, 2), Vector3i(0, 6, 2), Color("#d9b26a"), 0.0, 0.35)
+	# lanterna pendurada no cinto (a luz do explorador)
+	v.por(Vector3i(3, 6, 2), METAL)
+	v.por(Vector3i(3, 5, 2), Color("#ffb347"), 2.2)
+	v.por(Vector3i(3, 4, 2), METAL)
 	# uma alça só, na diagonal
 	for k in 6:
 		v.por(Vector3i(-3 + k, 11 - k, 2), cinto)
@@ -130,16 +152,8 @@ static func explorador() -> VoxelBuilder:
 	v.caixa(Vector3i(-2, 12, -7), Vector3i(1, 12, -5), cinto)
 	v.geada(GELO, 0.45, 12)
 
-	v.parte("braco_e", Vector3(5, 10.5, -0.5), "tronco")
-	v.caixa(Vector3i(4, 5, -1), Vector3i(5, 10, 0), traje)
-	v.caixa(Vector3i(4, 3, -1), Vector3i(5, 4, 0), traje_esc)
-	v.caixa(Vector3i(4, 1, -1), Vector3i(5, 2, 0), Color("#ffb347"), 2.5)
-	v.caixa(Vector3i(4, 0, -1), Vector3i(5, 0, 0), METAL)
-
-	v.parte("braco_d", Vector3(-5, 10.5, -0.5), "tronco")
-	v.caixa(Vector3i(-6, 5, -1), Vector3i(-5, 10, 0), traje)
-	v.caixa(Vector3i(-6, 3, -1), Vector3i(-5, 4, 0), traje_esc)
-	v.caixa(Vector3i(-6, 2, -1), Vector3i(-5, 2, 0), laranja_esc)
+	_braco_explorador(v, "braco_e", 1, traje, traje_esc, laranja_esc)
+	_braco_explorador(v, "braco_d", -1, traje, traje_esc, laranja_esc)
 
 	# Capuz justo, sem aba: lê como "cabeça laranja com visor"
 	v.parte("cabeca", Vector3(0, 11.5, -0.5), "tronco")
@@ -147,6 +161,26 @@ static func explorador() -> VoxelBuilder:
 	v.caixa(Vector3i(-2, 11, -1), Vector3i(1, 11, 1), laranja_esc)
 	_visor(v, Vector2(0.0, 14.8), 2.3, vidro, Color("#5a4fb0"), Color("#4a2416"))
 	return v
+
+
+## Braço do explorador (lado 1 = esquerdo, -1 = direito): ombreira redonda,
+## braço, cotovelo, punho largo e luva com polegar. A mão fica em y 2..4.
+static func _braco_explorador(v: VoxelBuilder, nome: String, lado: int, traje: Color, traje_esc: Color, laranja_esc: Color) -> void:
+	var x0 := 4 if lado > 0 else -6
+	var fora := 6 if lado > 0 else -7
+	v.parte(nome, Vector3(5 * lado, 10.5, -0.5), "tronco")
+	v.elipsoide(Vector3(5.0 * lado, 10.0, -0.5), Vector3(1.6, 1.3, 1.6), laranja_esc)
+	v.caixa(Vector3i(x0, 7, -1), Vector3i(x0 + 1, 9, 0), traje)
+	v.caixa(Vector3i(x0, 6, -1), Vector3i(x0 + 1, 6, 0), traje_esc)
+	v.caixa(Vector3i(x0, 5, -1), Vector3i(x0 + 1, 5, 0), traje_esc)
+	# punho da luva, alargado
+	v.caixa(Vector3i(x0, 5, -2), Vector3i(x0 + 1, 5, 1), Color("#6a4630"))
+	v.caixa(Vector3i(fora, 5, -1), Vector3i(fora, 5, 0), Color("#6a4630"))
+	# luva
+	var luva := Color("#4e3324")
+	v.caixa(Vector3i(x0, 3, -1), Vector3i(x0 + 1, 4, 0), luva)
+	v.caixa(Vector3i(x0, 2, -1), Vector3i(x0 + 1, 2, 0), luva.darkened(0.2))
+	v.por(Vector3i(x0 if lado > 0 else x0 + 1, 4, 1), luva.lightened(0.1))
 
 
 ## Visor redondo recortado na frente do capuz: aro escuro + vidro com reflexo.
@@ -714,6 +748,87 @@ static func olho_abismo() -> VoxelBuilder:
 			pos += dir
 			dir = (dir + Vector3(sin(k + ang) * 0.15, 0, cos(k + ang) * 0.15)).normalized()
 		v.por(Vector3i(pos.floor()), iris, 1.5)
+	return v
+
+
+## Recolore um builder: escuro -> base, claro -> realce; brilhos viram `brilho`.
+static func _recolorir(v: VoxelBuilder, base: Color, realce: Color, brilho: Color, veia_chance: float, semente: int) -> void:
+	for p: Vector3i in v.voxels.keys():
+		var d: Array = v.voxels[p]
+		var cor: Color = d[0]
+		d[0] = base.lerp(realce, cor.get_luminance())
+		if d[1] > 0.0:
+			d[0] = brilho
+			d[1] = minf(d[1], 1.6)
+		elif VoxelBuilder.aleatorio(p, semente) > 1.0 - veia_chance:
+			d[0] = brilho
+			d[1] = 1.4
+
+
+## Forjador de Brasa (chefe das Minas): golem de ferro com o peito em brasa.
+static func forjador_brasa() -> VoxelBuilder:
+	var v := golem_meteorito()
+	_recolorir(v, Color("#1c1614"), Color("#5a4a44"), Color("#ff6a1a"), 0.03, 501)
+	v.parte("cabeca")
+	for x in [-4, 4]:
+		v.cristal(Vector3(x, 26, 0), Vector3(x * 0.15, 1, 0.2), 5.0, 1.0, Color("#ff8a3a"), 3.0)
+	v.parte("tronco")
+	v.elipsoide(Vector3(0, 17, 4), Vector3(3, 3, 1.5), Color("#ffb040"), 4.0)
+	return v
+
+
+## Rainha de Cristal (chefe do Jardim): maga coroada de cristais, vestido de gelo.
+static func rainha_cristal() -> VoxelBuilder:
+	var v := mago_gelo()
+	_recolorir(v, Color("#1a2a40"), Color("#9fc8e8"), Color("#8fe3ff"), 0.02, 502)
+	v.parte("cabeca")
+	for i in 7:
+		var x := -3.0 + i
+		v.cristal(Vector3(x, 19, 0), Vector3(x * 0.12, 1, 0), 2.5 + (3.0 if i == 3 else (1.5 if i % 2 == 1 else 0.5)), 0.7, Color("#c6f4ff"), 1.4)
+	v.parte("tronco")
+	for c in [Vector3(-5, 12, -2), Vector3(5, 12, -2), Vector3(0, 13, -4)]:
+		v.cristal(c, Vector3(c.x * 0.2, 0.6, -1), 4.0, 1.0, Color("#8fe3ff"), 2.0)
+	return v
+
+
+## A Coisa do Abismo (chefe da Garganta): o olho do abismo, maior e roxo.
+static func coisa_abismo() -> VoxelBuilder:
+	var v := olho_abismo()
+	_recolorir(v, Color("#150a1e"), Color("#7a4aa0"), Color("#d58aff"), 0.05, 503)
+	v.parte("corpo")
+	for c in [Vector3(-5, 20, 0), Vector3(5, 20, 0), Vector3(0, 23, -2), Vector3(-3, 22, -4), Vector3(3, 22, -4)]:
+		v.cristal(c, Vector3(c.x * 0.25, 1, -0.4), 5.0, 1.1, Color("#9a4aff"), 3.0)
+	return v
+
+
+## Mímico: um baú com perninhas, tampa-boca cheia de dentes e língua.
+static func mimico() -> VoxelBuilder:
+	var v := VoxelBuilder.new(S)
+	var mad := Color("#6a4630")
+	var mad_esc := Color("#45301f")
+	var ferro := Color("#3a3a40")
+	v.parte("perna_e", Vector3(2, 3, 0), "", 0.0)
+	v.caixa(Vector3i(1, 0, -1), Vector3i(3, 2, 1), Color("#3a2a3a"))
+	v.parte("perna_d", Vector3(-2, 3, 0), "", PI)
+	v.caixa(Vector3i(-4, 0, -1), Vector3i(-2, 2, 1), Color("#3a2a3a"))
+	v.parte("tronco", Vector3(0, 3, 0))
+	v.caixa(Vector3i(-6, 3, -4), Vector3i(5, 8, 3), mad)
+	v.caixa(Vector3i(-6, 3, -4), Vector3i(5, 3, 3), ferro)
+	for x in [-6, 5]:
+		v.caixa(Vector3i(x, 3, -4), Vector3i(x, 8, 3), ferro)
+	for x in range(-5, 5, 2):
+		v.por(Vector3i(x, 8, 4), OSSO)  # dentes de baixo
+	v.caixa(Vector3i(-3, 7, -2), Vector3i(2, 8, 2), Color("#b8323a"), 0.3)  # língua
+	v.parte("cabeca", Vector3(0, 9, -4), "tronco")
+	v.caixa(Vector3i(-6, 9, -4), Vector3i(5, 12, 3), mad_esc)
+	v.caixa(Vector3i(-6, 12, -4), Vector3i(5, 12, 3), mad)
+	v.caixa(Vector3i(-1, 9, 4), Vector3i(0, 11, 4), Color("#d4a94a"), 1.0)  # fecho
+	for x in range(-6, 6, 2):
+		v.por(Vector3i(x, 9, 4), OSSO)  # dentes de cima
+	v.por(Vector3i(-3, 11, 4), Color("#ffd040"), 3.0)
+	v.por(Vector3i(2, 11, 4), Color("#ffd040"), 3.0)
+	v.parte("braco_e", Vector3(6, 6, 0), "tronco")
+	v.parte("braco_d", Vector3(-6, 6, 0), "tronco")
 	return v
 
 

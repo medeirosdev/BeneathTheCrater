@@ -209,6 +209,11 @@ func construir_rig() -> RigVoxel:
 			var mi := MeshInstance3D.new()
 			mi.name = "Malha"
 			mi.mesh = malha
+			# material das criaturas (aceita buracos de golpes)
+			mi.material_override = material_rig()
+			var g := desloc * tamanho - pivo_m
+			mi.set_instance_shader_parameter("grade", Vector4(g.x, g.y, g.z, tamanho))
+			no.set_meta("grade", g)
 			no.add_child(mi)
 	rig.tamanho_voxel = tamanho
 	return rig
@@ -315,6 +320,16 @@ func _malha(filtro: String, desloc: Vector3, origem: Vector3) -> ArrayMesh:
 	malha.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	malha.surface_set_material(0, material())
 	return malha
+
+
+static var _material_rig: ShaderMaterial
+
+
+static func material_rig() -> ShaderMaterial:
+	if _material_rig == null:
+		_material_rig = ShaderMaterial.new()
+		_material_rig.shader = load("res://assets/shaders/voxel_rig.gdshader")
+	return _material_rig
 
 
 static func material() -> ShaderMaterial:

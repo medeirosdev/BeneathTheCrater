@@ -37,9 +37,19 @@ const FOGO_CLARO := Color("#ffd36b")
 
 
 static func obter(nome: String) -> ArrayMesh:
-	if not _cache.has(nome):
-		_cache[nome] = criar(nome)
-	return _cache[nome]
+	PreAquecer.trava.lock()
+	var m: ArrayMesh = _cache.get(nome)
+	PreAquecer.trava.unlock()
+	if m != null:
+		return m
+	m = criar(nome)
+	PreAquecer.trava.lock()
+	if _cache.has(nome):
+		m = _cache[nome]
+	else:
+		_cache[nome] = m
+	PreAquecer.trava.unlock()
+	return m
 
 
 static func criar(nome: String) -> ArrayMesh:
@@ -74,16 +84,30 @@ static func criar(nome: String) -> ArrayMesh:
 
 ## Criatura pronta e animada (RigVoxel). Cada chamada devolve uma instância nova.
 static func rig(nome: String) -> RigVoxel:
-	if not _rigs.has(nome):
-		var novo := CriaturasVoxel.builder(nome).construir_rig()
-		CriaturasVoxel.configurar(novo, nome)
-		for filho in novo.find_children("*", "", true, false):
-			filho.owner = novo
-		var cena := PackedScene.new()
-		cena.pack(novo)
-		novo.free()
+	return cena_rig(nome).instantiate() as RigVoxel
+
+
+## A cena empacotada da criatura (gerada uma vez; segura para threads).
+static func cena_rig(nome: String) -> PackedScene:
+	PreAquecer.trava.lock()
+	var cena: PackedScene = _rigs.get(nome)
+	PreAquecer.trava.unlock()
+	if cena != null:
+		return cena
+	var novo := CriaturasVoxel.builder(nome).construir_rig()
+	CriaturasVoxel.configurar(novo, nome)
+	for filho in novo.find_children("*", "", true, false):
+		filho.owner = novo
+	cena = PackedScene.new()
+	cena.pack(novo)
+	novo.free()
+	PreAquecer.trava.lock()
+	if _rigs.has(nome):
+		cena = _rigs[nome]
+	else:
 		_rigs[nome] = cena
-	return (_rigs[nome] as PackedScene).instantiate() as RigVoxel
+	PreAquecer.trava.unlock()
+	return cena
 
 
 # =============================================================================

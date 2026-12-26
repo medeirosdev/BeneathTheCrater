@@ -18,6 +18,8 @@ var _rastro_vida := 1.0
 var _rastro_chefe := 1.0
 var _vinheta: TextureRect
 var _fonte: Font
+var _fonte_rotulo: Font
+var _sombra_canto: GradientTexture2D
 var _t := 0.0
 
 
@@ -28,7 +30,9 @@ func _init(mundo: Node) -> void:
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_fonte = ThemeDB.fallback_font
+	_fonte = EstiloUI.fonte("ui")
+	_fonte_rotulo = EstiloUI.fonte_espacada()
+	_sombra_canto = _gradiente_canto()
 	_vinheta = TextureRect.new()
 	var grad := Gradient.new()
 	grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
@@ -65,8 +69,12 @@ func _draw() -> void:
 	_marcadores()
 	_paineis()
 	_barra_vida()
+	_folego()
+	_mira_arco()
 	_postura_jogador()
 	_frascos()
+	_cinto()
+	_buffs()
 	_chefe()
 
 
@@ -74,10 +82,52 @@ func _draw() -> void:
 
 ## Fundos suaves que agrupam a informação (canto de cima e canto de baixo).
 func _paineis() -> void:
-	var cima := Rect2(Vector2(22, 14), Vector2(380, 92))
-	_painel(cima)
-	var baixo := Rect2(Vector2(22, size.y - 324), Vector2(470, 286))
-	_painel(baixo)
+	# escurece suave os cantos onde fica a informação (sem caixas duras)
+	draw_texture_rect(_sombra_canto, Rect2(Vector2(-260, -220), Vector2(900, 520)), false)
+	draw_texture_rect(_sombra_canto, Rect2(Vector2(-300, size.y - 420), Vector2(1100, 720)), false)
+
+
+func _gradiente_canto() -> GradientTexture2D:
+	var g := Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	g.colors = PackedColorArray([Color(0.01, 0.012, 0.02, 0.62), Color(0.01, 0.012, 0.02, 0.3), Color(0.01, 0.012, 0.02, 0.0)])
+	var tex := GradientTexture2D.new()
+	tex.gradient = g
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 128
+	tex.height = 128
+	return tex
+
+
+## Barra com moldura arredondada, preenchimento com brilho no topo e rastro.
+func _barra(r: Rect2, frac: float, cor: Color, rastro := -1.0, cor_rastro := Color(1, 1, 1, 0.5)) -> void:
+	var moldura := StyleBoxFlat.new()
+	moldura.bg_color = Color(0.02, 0.02, 0.03, 0.8)
+	moldura.border_color = Color(1.0, 0.85, 0.65, 0.22)
+	moldura.set_border_width_all(1)
+	moldura.set_corner_radius_all(int(r.size.y * 0.5) + 2)
+	moldura.shadow_color = Color(0, 0, 0, 0.5)
+	moldura.shadow_size = 4
+	draw_style_box(moldura, r.grow(3))
+	if rastro > frac:
+		_preencher(Rect2(r.position, Vector2(r.size.x * rastro, r.size.y)), cor_rastro)
+	if frac > 0.0:
+		_preencher(Rect2(r.position, Vector2(r.size.x * frac, r.size.y)), cor)
+		draw_rect(Rect2(r.position + Vector2(2, 1), Vector2(maxf(0.0, r.size.x * frac - 4), r.size.y * 0.32)), Color(1, 1, 1, 0.16))
+
+
+func _preencher(r: Rect2, cor: Color) -> void:
+	var s := StyleBoxFlat.new()
+	s.bg_color = cor
+	s.set_corner_radius_all(int(r.size.y * 0.5))
+	draw_style_box(s, r)
+
+
+func _rotulo_pequeno(t: String, pos: Vector2, cor := Color("#a9b0bd")) -> void:
+	draw_string_outline(_fonte_rotulo, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, 5, Color(0, 0, 0, 0.8))
+	draw_string(_fonte_rotulo, pos, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, cor)
 
 
 func _painel(r: Rect2) -> void:
@@ -88,23 +138,56 @@ func _painel(r: Rect2) -> void:
 
 func _barra_vida() -> void:
 	var vmax: int = m._vida_max()
-	var largura := clampf(34.0 * vmax, 240.0, 640.0)
-	var pos := Vector2(40, size.y - 112)
-	var alt := 18.0
+	var largura := clampf(30.0 * vmax, 260.0, 620.0)
+	var pos := Vector2(44, size.y - 112)
+	var alt := 16.0
 	var frac := float(m.vida) / maxf(1.0, vmax)
-	_caixa(Rect2(pos - Vector2(3, 3), Vector2(largura + 6, alt + 6)))
-	draw_rect(Rect2(pos, Vector2(largura * _rastro_vida, alt)), COR_VIDA_RASTRO * Color(1, 1, 1, 0.75))
 	var cor := COR_VIDA
 	if frac < 0.3:
-		cor = cor.lerp(Color(1, 0.9, 0.8), 0.25 + 0.25 * sin(_t * 8.0))
-	draw_rect(Rect2(pos, Vector2(largura * frac, alt)), cor)
-	draw_rect(Rect2(pos, Vector2(largura * frac, alt * 0.35)), Color(1, 1, 1, 0.18))
+		cor = cor.lerp(Color(1, 0.85, 0.75), 0.2 + 0.2 * sin(_t * 8.0))
+	_barra(Rect2(pos, Vector2(largura, alt)), frac, cor, _rastro_vida, COR_VIDA_RASTRO * Color(1, 1, 1, 0.55))
 	# marcas de cada ponto de vida
 	for i in range(1, vmax):
 		var x := pos.x + largura * float(i) / vmax
-		draw_line(Vector2(x, pos.y + alt * 0.55), Vector2(x, pos.y + alt), Color(0, 0, 0, 0.45), 1.0)
-	_texto("VIDA", pos + Vector2(0, -8), 14, Color("#b9c0cc"))
-	_texto("%d / %d" % [m.vida, vmax], pos + Vector2(largura + 14, alt - 2), 17, Color("#f1e6cc"))
+		draw_line(Vector2(x, pos.y + 3), Vector2(x, pos.y + alt - 3), Color(0, 0, 0, 0.35), 1.0)
+	_rotulo_pequeno("VIDA", pos + Vector2(2, -9))
+	_texto("%d" % m.vida, pos + Vector2(largura + 14, alt), 22, Color("#f6ecd6"))
+	_texto("/ %d" % vmax, pos + Vector2(largura + 14 + _fonte.get_string_size("%d" % m.vida, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x + 6, alt), 15, Color("#8d95a3"))
+
+
+## Fôlego: barra fina embaixo da vida. Pisca vermelho ao tentar agir sem.
+func _folego() -> void:
+	var f: float = m.folego / m.FOLEGO_MAX
+	var pos := Vector2(44, size.y - 84)
+	var largura := 220.0
+	var alt := 6.0
+	var cor := Color("#a6dd74").lerp(Color("#e8d27a"), clampf((0.5 - f) / 0.5, 0.0, 1.0))
+	if f <= 0.01 or m.folego_falta_t > 0.0:
+		cor = Color("#ff5a3c").lerp(Color("#ffb08a"), 0.5 + 0.5 * sin(_t * 22.0))
+	_barra(Rect2(pos, Vector2(largura, alt)), f, cor)
+	if m.folego_falta_t > 0.0:
+		_texto("SEM FÔLEGO", pos + Vector2(largura + 12, alt), 14, Color("#ff8a6a"))
+
+
+## Mira do arco no cursor: o arco enche com a puxada; o círculo é o tamanho
+## do balanço (quanto menor, mais certeiro). Vermelho = braço cansado.
+func _mira_arco() -> void:
+	if not m.puxando:
+		return
+	var c := get_viewport().get_mouse_position()
+	var p: float = m.puxada
+	var cansa: float = m.fadiga_arco
+	var raio := 10.0 + 60.0 * absf(m.desvio_mira) + 26.0 * pow(1.0 - p, 1.5)
+	var cor := Color(0.95, 0.9, 0.75).lerp(Color("#ffc64a"), p).lerp(Color("#ff4a30"), cansa)
+	var perfeito: bool = p >= 1.0 and cansa <= 0.0 and m._segurando_max < 0.7
+	if perfeito:
+		cor = Color(1.0, 0.97, 0.7).lerp(Color.WHITE, 0.5 + 0.5 * sin(_t * 30.0))
+	draw_arc(c, raio, 0.0, TAU, 40, Color(cor.r, cor.g, cor.b, 0.35), 1.5)
+	draw_arc(c, raio + 6.0, -PI * 0.5, -PI * 0.5 + TAU * p, 40, cor, 3.0)
+	draw_line(c - Vector2(4, 0), c + Vector2(4, 0), cor, 1.5)
+	draw_line(c - Vector2(0, 4), c + Vector2(0, 4), cor, 1.5)
+	if perfeito:
+		_texto_centro("SOLTE!", c + Vector2(0, -raio - 16), 16, cor)
 
 
 func _postura_jogador() -> void:
@@ -126,7 +209,7 @@ func _postura_jogador() -> void:
 
 
 func _frascos() -> void:
-	var pos := Vector2(40, size.y - 76)
+	var pos := Vector2(44, size.y - 66)
 	for i in m.frascos_max():
 		var cheio: bool = i < m.frascos
 		var base := pos + Vector2(i * 30, 0)
@@ -141,6 +224,47 @@ func _frascos() -> void:
 	_texto("[R] frasco  %d/%d" % [m.frascos, m.frascos_max()], pos + Vector2(m.frascos_max() * 30 + 10, 28), 16, Color("#b9c0cc"))
 
 
+const NOMES_BUFF := {
+	"oleo": ["Óleo de brasa", Color("#ff8a2a")], "amolar": ["Afiada", Color("#8fc8ff")],
+	"ferro": ["Pele de ferro", Color("#c3ccd6")], "eco": ["Eco", Color("#d7a6ff")],
+	"sinal": ["Sinalizador", Color("#ffd27a")], "bandagem": ["Bandagem", Color("#ff9a8a")],
+}
+
+
+## Cinto: 3 espaços com tecla, ícone e cargas.
+func _cinto() -> void:
+	var pos := Vector2(300, size.y - 84)
+	for i in Bolsa.CINTO:
+		var r := Rect2(pos + Vector2(i * 48, 0), Vector2(42, 42))
+		draw_rect(r, Color(0, 0, 0, 0.5))
+		var tem: bool = i < m.bolsa.cinto.size()
+		draw_rect(r, Color(1, 0.75, 0.4, 0.7) if tem else Color(1, 1, 1, 0.15), false, 2.0)
+		if tem:
+			var it: Dictionary = m.bolsa.cinto[i]
+			var tex := Icones.de(it)
+			if tex:
+				draw_texture_rect(tex, r.grow(-3), false)
+			_texto("%d" % it["cargas"], r.position + Vector2(28, 38), 15, Color("#fff1d6"))
+		_texto(str(i + 1), r.position + Vector2(3, 13), 13, Color(1, 0.8, 0.5, 0.9))
+
+
+## Efeitos ativos (consumíveis) com o tempo que falta.
+func _buffs() -> void:
+	var x := 92.0
+	var y: float = size.y - 124
+	for k: String in m._buffs:
+		if not NOMES_BUFF.has(k):
+			continue
+		var info: Array = NOMES_BUFF[k]
+		var t := "%s %ds" % [info[0], ceili(m._buffs[k])]
+		var w := _fonte.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 14).x + 12
+		var cor: Color = info[1]
+		draw_rect(Rect2(Vector2(x, y - 16), Vector2(w, 20)), Color(cor.r * 0.2, cor.g * 0.2, cor.b * 0.2, 0.75))
+		draw_rect(Rect2(Vector2(x, y - 16), Vector2(3, 20)), cor)
+		_texto(t, Vector2(x + 7, y), 14, cor.lightened(0.3))
+		x += w + 6
+
+
 # --- Inimigos ---------------------------------------------------------------------
 
 func _marcadores() -> void:
@@ -149,7 +273,7 @@ func _marcadores() -> void:
 		if not e.has("perfil"):
 			continue
 		var rig: RigVoxel = e["rig"]
-		if not rig.visible:
+		if not rig.visible or not m.inimigo_visivel(e):
 			continue
 		var alt := 2.5 if e["grupo"] == "Golens" else 1.8
 		var topo := rig.global_position + Vector3(0, alt, 0)
@@ -225,6 +349,11 @@ func _chefe() -> void:
 	_caixa(Rect2(Vector2(x0 - 3, y0 - 3), Vector2(largura + 6, 20)))
 	draw_rect(Rect2(Vector2(x0, y0), Vector2(largura * _rastro_chefe, 14)), COR_VIDA_RASTRO * Color(1, 1, 1, 0.7))
 	draw_rect(Rect2(Vector2(x0, y0), Vector2(largura * hp, 14)), Color("#c2281c"))
+	for limiar: float in e["perfil"].get("fases", []):
+		var x := x0 + largura * limiar
+		draw_line(Vector2(x, y0 - 4), Vector2(x, y0 + 18), Color(1, 0.85, 0.5, 0.9), 2.0)
+	if e.get("fase_chefe", 1) > 1:
+		_texto("FASE %d" % e["fase_chefe"], Vector2(x0 + largura - 70, y0 - 10), 16, Color(1, 0.45, 0.3))
 	var post := float(e["postura"]) / maxf(1.0, e["postura_max"])
 	if e["atordoado_t"] > 0.0:
 		post = 1.0

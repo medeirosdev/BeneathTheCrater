@@ -5,7 +5,8 @@ extends RefCounted
 ##   base, categoria, material, raridade (0..4), nome, afixos, stats{}, preco, texto
 ##
 ## Categorias:
-##   arma     -> vai DENTRO da bolsa e dá dano/efeitos ao golpe (aparece saindo da bolsa)
+##   arma     -> na MÃO (golpe próprio: corte, estocada, flecha...) ou dentro da
+##               bolsa, somando dano ao golpe de bolsa
 ##   essencia -> vai dentro da bolsa e dá elemento ao golpe
 ##   bolsa    -> equipada: capacidade e peso do golpe
 ##   capacete -> equipado: luz, defesa, vida
@@ -43,6 +44,7 @@ const BASES := {
 	"picareta": {"nome": "Picareta", "g": "f", "cat": "arma", "stats": {"dano": 2.0, "critico": 0.05}},
 	"cajado": {"nome": "Cajado", "g": "m", "cat": "arma", "stats": {"dano": 1.0, "fogo": 0.5, "gelo": 0.5}},
 	"maca": {"nome": "Maça", "g": "f", "cat": "arma", "stats": {"dano": 2.0, "critico": 0.08}},
+	"arco": {"nome": "Arco", "g": "m", "cat": "arma", "stats": {"dano": 1.5, "alcance": 1.0}},
 	# Essências (elemento puro)
 	"brasa_viva": {"nome": "Brasa Viva", "g": "f", "cat": "essencia", "stats": {"fogo": 1.0}, "texto": "Ainda quente depois de séculos no gelo."},
 	"cristal_gelo": {"nome": "Cristal de Gelo", "g": "m", "cat": "essencia", "stats": {"gelo": 1.0}, "texto": "Frio que morde através da luva."},
@@ -129,6 +131,7 @@ const UNICOS := [
 	{"base": "alforje", "material": "escamas", "nome": "Alforje Sem Fundo", "stats": {"capacidade": 10.0, "velocidade": 0.05}, "texto": "Ninguém sabe onde termina."},
 	{"base": "anel", "material": "osso_abismo", "nome": "Olho Arrancado do Abismo", "stats": {"abismo": 3.0, "critico": 0.15, "roubo": 0.1}, "texto": "Pisca quando você não está olhando."},
 	{"base": "picareta", "material": "meteorito", "nome": "Picareta dos Primeiros Mineiros", "stats": {"dano": 4.0, "meteoro": 2.0, "luz": 1.0}, "texto": "Cavou a primeira galeria da cratera."},
+	{"base": "arco", "material": "osso_abismo", "nome": "Arco do Vigia Caído", "stats": {"dano": 3.0, "abismo": 2.0, "critico": 0.15}, "texto": "A corda é feita de algo que ainda respira."},
 	{"base": "cajado", "material": "gelo_eterno", "nome": "Cajado da Aurora Congelada", "stats": {"dano": 2.0, "gelo": 2.0, "fogo": 2.0}, "texto": "Fogo e gelo presos no mesmo cristal."},
 ]
 
@@ -144,6 +147,11 @@ static func categoria(item: Dictionary) -> String:
 ## O item inicial de todo explorador.
 static func saco_inicial() -> Dictionary:
 	return _montar("saco_lona", "lona", 0, [], [], 0)
+
+
+## A arma que todo explorador leva na mão ao descer.
+static func arma_inicial() -> Dictionary:
+	return _montar("espada", "ferro_velho", 0, [], [], 0)
 
 
 ## Sorteia um item. `andar` aumenta material e raridade; `bonus` puxa a
@@ -343,7 +351,7 @@ static func linhas(item: Dictionary) -> Array[String]:
 
 static func nome_categoria(item: Dictionary) -> String:
 	match categoria(item):
-		"arma": return "Arma · vai na bolsa"
+		"arma": return "Arma · na mão ou na bolsa"
 		"essencia": return "Essência · vai na bolsa"
 		"bolsa": return "Bolsa · equipar"
 		"capacete": return "Capacete · equipar"

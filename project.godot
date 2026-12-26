@@ -17,6 +17,11 @@ run/main_scene="res://scenes/menu/menu.tscn"
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
 
+[autoload]
+
+Som="*res://scripts/audio/som.gd"
+Icones="*res://scripts/ui/icones.gd"
+
 [display]
 
 window/size/viewport_width=1920

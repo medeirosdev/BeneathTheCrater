@@ -26,7 +26,10 @@ const COMBOS := {
 var itens: Array[Dictionary] = []
 ## Equipamento: "bolsa", "capacete", "amuleto" e "bolso" (uma arma de reserva
 ## para quando a bolsa é arremessada). Dictionary vazio = nada.
-var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": {}}
+## Stats somados da árvore passiva do explorador (entram em stat()).
+var passivas: Dictionary = {}
+## "bolso" é a arma na MÃO (nome antigo mantido nos dados).
+var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial()}
 
 
 func capacidade() -> int:
@@ -71,10 +74,11 @@ func esvaziar() -> Array[Dictionary]:
 	var tudo: Array[Dictionary] = itens.duplicate()
 	for slot: String in equipado:
 		var it: Dictionary = equipado[slot]
-		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0):
+		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0) \
+				and not (slot == "bolso" and it["material"] == "ferro_velho" and it["raridade"] == 0 and it["base"] == "espada"):
 			tudo.append(it)
 	itens.clear()
-	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": {}}
+	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial()}
 	return tudo
 
 
@@ -100,7 +104,7 @@ func tirar_do_bolso() -> bool:
 ## Soma de um stat em tudo que conta (bolsa + equipamento; o bolso não conta,
 ## ele só vale quando a bolsa foi arremessada).
 func stat(nome: String) -> float:
-	var total := 0.0
+	var total: float = passivas.get(nome, 0.0)
 	for it in itens:
 		total += it["stats"].get(nome, 0.0)
 	for slot: String in equipado:
@@ -163,6 +167,7 @@ func dano() -> int:
 			total += equipado[slot]["stats"].get("dano", 0.0)
 	if tem_combo("fogo", "gelo"):
 		total += 1.0
+	total += passivas.get("dano", 0.0)
 	return maxi(1, roundi(total))
 
 

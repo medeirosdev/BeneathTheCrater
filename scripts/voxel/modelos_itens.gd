@@ -53,6 +53,7 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 		"picareta": _picareta(v, cor, brilho_mat, rar, r)
 		"cajado": _cajado(v, cor, brilho_mat, rar, r)
 		"maca": _maca(v, cor, brilho_mat, rar, r)
+		"arco": _arco(v, cor, brilho_mat, rar, r)
 		"amuleto", "talisma", "medalhao", "anel": _amuleto(v, base, cor, brilho_mat, rar, r)
 		"saco_lona", "bolsa_couro", "mochila", "alforje": _bolsa(v, base, cor, rar, r)
 		_: _capacete(v, base, cor, brilho_mat, rar, r)
@@ -149,6 +150,22 @@ static func _maca(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) ->
 	for d: Vector3i in [Vector3i(4, 0, 0), Vector3i(-5, 0, 0), Vector3i(0, 0, 3), Vector3i(0, 0, -4), Vector3i(0, 4, 0)]:
 		v.por(Vector3i(-1, 15, -1) + d, cor.lightened(0.3), bm + (1.0 if r >= 3 else 0.0), 0.2)
 	_gema(v, Vector3i(-1, 16, 2), rar, r)
+
+
+## Arco em pé: duas hastes curvas de madeira, punho de couro e a corda.
+static func _arco(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+	for y in range(0, 31):
+		var t := (y - 15.0) / 15.0
+		var x := int(round(4.0 * (1.0 - t * t)))
+		var c := MADEIRA if absf(t) > 0.15 else COURO
+		v.caixa(Vector3i(x, y, -1), Vector3i(x + 1, y, 0), c)
+		if absf(t) > 0.85:
+			v.por(Vector3i(x, y, 0), cor, bm, 0.2)
+		v.por(Vector3i(-1, y, 0), Color("#e8e0c8"), 0.0, 0.6)
+	_gema(v, Vector3i(4, 15, 1), rar, r)
+	if r >= 3:
+		for y in [5, 25]:
+			v.por(Vector3i(3, y, 1), rar, 1.5 + r * 0.5, 0.1)
 
 
 static func _amuleto(v: VoxelBuilder, base: String, cor: Color, bm: float, rar: Color, r: int) -> void:

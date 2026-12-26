@@ -30,6 +30,13 @@ var baus: Array[Dictionary] = []
 var moedas_chao: Array[Dictionary] = []
 ## Onde está o mercador (acampamento); Vector3.INF se não houver.
 var mercador_pos := Vector3.INF
+## Fogueira do acampamento (descanso); Vector3.INF se não houver.
+var fogueira_pos := Vector3.INF
+## Armadilhas: {tipo, pos, dir, fase} (a lógica fica em Armadilhas).
+var armadilhas: Array[Dictionary] = []
+var bioma: Dictionary
+var _tinta := Color(0, 0, 0, 0)
+var _lava: Array[Vector2i] = []
 
 var _rng := RandomNumberGenerator.new()
 var _ocupadas: Dictionary = {}
@@ -49,6 +56,8 @@ func montar(definicao: Dictionary) -> void:
 	cz = d / 2
 	_rng.seed = def["semente"]
 	name = "Sala_%d" % def["id"]
+	bioma = Biomas.por_id(def.get("bioma", "gelo"))
+	_tinta = bioma["tinta"]
 
 	for i in w:
 		for j in d:
@@ -63,6 +72,8 @@ func montar(definicao: Dictionary) -> void:
 	var abismo: bool = def["tipo"] == "ponte"
 	if abismo:
 		_ponte()
+	if def["tipo"] == "forja":
+		_canais_lava()
 
 	_piso(abismo)
 	_paredes(abismo)
@@ -75,6 +86,14 @@ func montar(definicao: Dictionary) -> void:
 		"ponte": _abismo()
 		"acampamento": _acampamento()
 		"escada": _escada()
+		"corredor": _corredor()
+		"arena": _arena()
+		"tesouro": _tesouro()
+		"forja": _forja()
+	if def["tipo"] in ["salao", "cripta", "cristais", "arena", "forja"] and w * d >= 40:
+		_variacao()
+	_tinta = Color(0, 0, 0, 0)
+	_armadilhas()
 	_corpos()
 	_criar_inimigos()
 	_itens()
@@ -446,6 +465,7 @@ func _abismo() -> void:
 func _acampamento() -> void:
 	var fogo := centro_celula(cx, cz) + Vector3(-0.9, 0, -0.9)
 	_fogueira(fogo)
+	fogueira_pos = fogo
 	var merc := ModelosVoxel.rig("mercador")
 	merc.position = fogo + Vector3(-1.2, 0.2, -0.6)
 	add_child(merc)
@@ -462,6 +482,188 @@ func _escada() -> void:
 	var livres := _livres()
 	for k in mini(livres.size(), 3):
 		_prop(["velas", "ossos", "velas"][k], livres[k], 0.2)
+
+
+## Galeria comprida: colunas numa parede, tochas, armadilhas no caminho.
+func _corredor() -> void:
+	for i in range(1, w - 1, 3):
+		if i == cx:
+			continue
+		var c := Vector2i(i, 0)
+		if chao.has(c) and not _ocupadas.has(c):
+			_ocupadas[c] = true
+			var p := centro_celula(i, 0) + Vector3(0, 0, -0.3)
+			_por(ModelosVoxel.obter("pilar"), p, 0.0)
+			obstaculos.append([Vector2(p.x, p.z), 0.5])
+	var livres := _livres()
+	for k in mini(livres.size(), 3):
+		_prop(["ossos", "velas", "ossos"][k], livres[k], 0.0)
+
+
+## Arena: anel de colunas (cobertura contra projéteis) e dois braseiros.
+func _arena() -> void:
+	var centro := centro_celula(cx, cz)
+	var raio := minf(w, d) * 0.95
+	for k in 8:
+		var ang := k * TAU / 8.0 + PI / 8.0
+		var p := centro + Vector3(cos(ang) * raio * 1.15, 0, sin(ang) * raio * 0.85)
+		var c := _celula(p.x, p.z)
+		if chao.has(c) and c.x != cx and c.y != cz and not _ocupadas.has(c):
+			_ocupadas[c] = true
+			_por(ModelosVoxel.obter("pilar"), p, 0.0)
+			obstaculos.append([Vector2(p.x, p.z), 0.5])
+	for lado in [-1, 1]:
+		var c := Vector2i(cx + lado * maxi(2, w / 4), cz + lado * maxi(2, d / 4))
+		if chao.has(c) and not _ocupadas.has(c):
+			_fogueira(centro_celula(c.x, c.y))
+	var livres := _livres()
+	for k in mini(livres.size(), 4):
+		_prop(["ossos", "caixote", "ossos", "velas"][k], livres[k], 0.3)
+
+
+## Cofre: colunas nos cantos, ouro espalhado, muitas placas no chão.
+func _tesouro() -> void:
+	for c in [Vector2i(0, 0), Vector2i(w - 1, 0), Vector2i(0, d - 1), Vector2i(w - 1, d - 1)]:
+		if chao.has(c) and not _ocupadas.has(c):
+			_ocupadas[c] = true
+			var p := centro_celula(c.x, c.y)
+			_por(ModelosVoxel.obter("pilar"), p, 0.0)
+			obstaculos.append([Vector2(p.x, p.z), 0.5])
+	var livres := _livres()
+	for k in mini(livres.size(), 3):
+		_prop(["saco_moedas", "velas", "saco_moedas"][k], livres[k], 0.3)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#ffcf6a")
+	luz.light_energy = 1.6
+	luz.omni_range = 7.0
+	luz.position = centro_celula(cx, cz) + Vector3(0, 2.0, 0)
+	add_child(luz)
+
+
+## Canais de lava: faixas de chão viram rocha derretida (com ponte no meio).
+func _canais_lava() -> void:
+	var linhas: Array = []
+	for j in range(1, d - 1):
+		if absi(j - cz) >= 2 and j % 3 == (cz + 2) % 3:
+			linhas.append(j)
+	for j: int in linhas:
+		for i in w:
+			if absi(i - cx) <= 0 or i == 0 or i == w - 1:
+				continue
+			var c := Vector2i(i, j)
+			if chao.erase(c):
+				_lava.append(c)
+
+
+func _forja() -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#ff5a1a")
+	mat.emission_enabled = true
+	mat.emission = Color("#ff4a0a")
+	mat.emission_energy_multiplier = 3.0
+	for c in _lava:
+		var lava := MeshInstance3D.new()
+		var plano := PlaneMesh.new()
+		plano.size = Vector2(2.0, 2.0)
+		plano.material = mat
+		lava.mesh = plano
+		lava.position = centro_celula(c.x, c.y) + Vector3(0, -0.35, 0)
+		lava.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(lava)
+	var vistas := {}
+	for c in _lava:
+		if vistas.has(c.y):
+			continue
+		vistas[c.y] = true
+		var luz := OmniLight3D.new()
+		luz.light_color = Color("#ff6a2a")
+		luz.light_energy = 2.5
+		luz.omni_range = w * 1.2
+		luz.position = Vector3(0, 0.6, centro_celula(0, c.y).z)
+		add_child(luz)
+		_luzes_fogo.append(luz)
+		var brasas := CPUParticles3D.new()
+		brasas.amount = 30
+		brasas.lifetime = 2.5
+		brasas.position = luz.position + Vector3(0, -0.6, 0)
+		brasas.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		brasas.emission_box_extents = Vector3(w, 0.1, 0.8)
+		brasas.direction = Vector3.UP
+		brasas.spread = 15.0
+		brasas.initial_velocity_min = 0.4
+		brasas.initial_velocity_max = 1.2
+		brasas.gravity = Vector3(0, 0.4, 0)
+		brasas.mesh = _cubo_brilhante(Color("#ff8a3a"), 0.04, 6.0)
+		add_child(brasas)
+	var livres := _livres()
+	for k in mini(livres.size(), 3):
+		_prop(["caixote", "ossos", "caixote"][k], livres[k], 0.45)
+
+
+## Salas grandes ganham ilhas de entulho/colunas (bloqueiam projéteis: use de cobertura).
+func _variacao() -> void:
+	var livres := _livres()
+	var n := 1 + (w * d) / 30
+	var postos := 0
+	for c: Vector2i in livres:
+		if postos >= n:
+			break
+		if c.x <= 0 or c.y <= 0 or c.x >= w - 1 or c.y >= d - 1:
+			continue
+		var p := centro_celula(c.x, c.y)
+		if not _longe_das_chegadas(p, 2.5):
+			continue
+		_ocupadas[c] = true
+		postos += 1
+		match bioma["id"]:
+			"cristal":
+				_por(ModelosVoxel.obter("cristais_gelo"), p, _rng.randf_range(0, 360))
+				obstaculos.append([Vector2(p.x, p.z), 0.6])
+			_:
+				_por(ModelosVoxel.obter("pilar"), p, 0.0)
+				obstaculos.append([Vector2(p.x, p.z), 0.5])
+				var lado := Vector3(_rng.randf_range(-0.7, 0.7), 0.2, _rng.randf_range(-0.7, 0.7))
+				_por(ModelosVoxel.obter("ossos" if _rng.randf() < 0.5 else "caixote"), p + lado, _rng.randf_range(0, 360))
+
+
+func _armadilhas() -> void:
+	var n: int = def.get("armadilhas_n", 0)
+	if n <= 0:
+		return
+	var tipos: Array = bioma["armadilhas"]
+	var cand: Array = []
+	for c: Vector2i in chao:
+		if _ocupadas.has(c):
+			continue
+		var p := centro_celula(c.x, c.y)
+		if not _longe_das_chegadas(p, 2.4):
+			continue
+		# galerias: armadilhas no caminho; nos outros, mais fora da cruz
+		var no_caminho := c.x == cx or c.y == cz
+		if def["tipo"] == "corredor" or not no_caminho or _rng.randf() < 0.3:
+			cand.append(c)
+	_embaralhar(cand)
+	var postas: Array[Vector2i] = []
+	for c: Vector2i in cand:
+		if armadilhas.size() >= n:
+			break
+		var perto := false
+		for o in postas:
+			if absi(o.x - c.x) + absi(o.y - c.y) < 2:
+				perto = true
+		if perto:
+			continue
+		var tipo: String = tipos[_rng.randi() % tipos.size()]
+		var p := centro_celula(c.x, c.y)
+		var dir := Vector3.ZERO
+		if tipo == "jato":
+			# o fogo sai para o lado mais comprido da sala
+			dir = Vector3(1, 0, 0) if w >= d else Vector3(0, 0, 1)
+			if (p.x > 0 and dir.x > 0) or (p.z > 0 and dir.z > 0):
+				dir = -dir
+		postas.append(c)
+		_ocupadas[c] = true
+		armadilhas.append({"tipo": tipo, "pos": p, "dir": dir, "fase": _rng.randf() * 4.0})
 
 
 ## Corpos de exploradores que morreram nesta sala (eles ficam).
@@ -774,7 +976,7 @@ func _fogueira(p: Vector3) -> void:
 func _tocha(p: Vector3, rot_y: float) -> void:
 	_por(ModelosVoxel.obter("tocha"), p, rot_y)
 	var luz := OmniLight3D.new()
-	luz.light_color = Color("#ff9a45")
+	luz.light_color = bioma.get("tocha", Color("#ff9a45"))
 	luz.light_energy = 1.4
 	luz.omni_range = 4.5
 	luz.position = p + Vector3(0, 0.5, 0) + Vector3(0, 0, 0.25).rotated(Vector3.UP, deg_to_rad(rot_y))
@@ -785,6 +987,8 @@ func _tocha(p: Vector3, rot_y: float) -> void:
 func _por(malha: Mesh, pos: Vector3, rot_y: float) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = malha
+	if _tinta.a > 0.0:
+		mi.set_instance_shader_parameter("tinta", _tinta)
 	mi.position = pos
 	mi.rotation_degrees.y = rot_y
 	add_child(mi)

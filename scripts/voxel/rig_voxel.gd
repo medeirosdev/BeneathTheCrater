@@ -15,6 +15,10 @@ enum Estado {
 	PARADO, ANDAR, ATACAR, MAGIA, DANO, MORRER,
 	# golpes de bolsa do explorador
 	GOLPE_LADO, GOLPE_REVES, GIRO, MERGULHO, FORTE, ARREMESSO, SOCO, CORTE, DESLIZE,
+	# combate de postura
+	APARAR, BEBER, RECUO, ROLAR,
+	# golpes com arma na mão
+	ESTOCADA, VARRER, DISPARO, PANCADA,
 }
 ## Como a criatura se despedaça ao morrer.
 enum Morte { DESMONTAR, EXPLODIR, DESMORONAR, DESINTEGRAR }
@@ -22,17 +26,29 @@ enum Morte { DESMONTAR, EXPLODIR, DESMORONAR, DESINTEGRAR }
 const DURACAO := {
 	Estado.ATACAR: 0.75,
 	Estado.MAGIA: 1.3,
-	Estado.DANO: 0.4,
-	Estado.GOLPE_LADO: 0.42,
-	Estado.GOLPE_REVES: 0.42,
-	Estado.GIRO: 0.6,
-	Estado.MERGULHO: 0.6,
-	Estado.FORTE: 0.55,
-	Estado.ARREMESSO: 0.45,
-	Estado.SOCO: 0.26,
-	Estado.CORTE: 0.34,
+	Estado.DANO: 0.45,
+	Estado.GOLPE_LADO: 0.66,
+	Estado.GOLPE_REVES: 0.66,
+	Estado.GIRO: 0.9,
+	Estado.MERGULHO: 0.7,
+	Estado.FORTE: 0.8,
+	Estado.ARREMESSO: 0.6,
+	Estado.SOCO: 0.42,
+	Estado.CORTE: 0.55,
 	Estado.DESLIZE: 0.3,
+	Estado.APARAR: 0.32,
+	Estado.BEBER: 1.0,
+	Estado.RECUO: 0.6,
+	Estado.ROLAR: 0.5,
+	Estado.ESTOCADA: 0.6,
+	Estado.VARRER: 0.75,
+	Estado.DISPARO: 0.5,
+	Estado.PANCADA: 0.95,
 }
+## Ponto (0..1) da animação em que o golpe fica "preso" durante o aviso
+## (preparar/soltar) e ponto do impacto.
+const PONTO_PREPARO := {Estado.ATACAR: 0.42, Estado.MAGIA: 0.42, Estado.FORTE: 0.02}
+const PONTO_IMPACTO := {Estado.ATACAR: 0.56, Estado.MAGIA: 0.6, Estado.FORTE: 0.24}
 ## Tempo de "aviso" (tremor e clarão) antes de quebrar, por estilo de morte.
 const PRE_MORTE := {Morte.DESMONTAR: 0.25, Morte.EXPLODIR: 0.4, Morte.DESMORONAR: 0.75, Morte.DESINTEGRAR: 0.5}
 const VIDA_DESTROCOS := 4.0
@@ -60,6 +76,21 @@ var no_ar := false
 var bolsa_na_mao := true
 ## Lado do soco (alterna a cada SOCO).
 var _lado_soco := 1.0
+## Guarda erguida (bolsa ou braços na frente do corpo).
+var guarda := false
+## Postura quebrada: cambaleia, aberto para o golpe fatal.
+var atordoado := false
+## Agachado (furtividade).
+var agachado := false
+## Arma na mão: "" (bolsa ou nada), "corpo" (lâminas, machados...) ou "arco".
+## Muda as poses de guarda, carga e golpe forte.
+var arma := ""
+## Preso no ponto de preparo do golpe (aviso) até soltar().
+var _segurando := false
+var _t_segura := 0.0
+var _suave_guarda := 0.0
+var _suave_agachado := 0.0
+var _suave_atordoado := 0.0
 
 var _t := 0.0
 var _acao := -1
@@ -104,6 +135,7 @@ func tocar(estado: Estado) -> void:
 		_:
 			_acao = estado
 			_p = 0.0
+			_segurando = false
 			if estado == Estado.SOCO:
 				_lado_soco = -_lado_soco
 			if estado == Estado.MAGIA:
@@ -116,9 +148,50 @@ func tocar(estado: Estado) -> void:
 		_fase_morte = 1
 
 
+## Começa um golpe e para no ponto de preparo (o aviso), tremendo, até soltar().
+func preparar(estado: Estado) -> void:
+	tocar(estado)
+	_segurando = PONTO_PREPARO.has(estado)
+	_t_segura = 0.0
+
+
+## Solta o golpe preparado: a animação segue até o impacto.
+func soltar() -> void:
+	_segurando = false
+
+
+## Segundos entre soltar() e o impacto (depende da velocidade).
+func tempo_ate_impacto(estado: Estado) -> float:
+	return (PONTO_IMPACTO.get(estado, 0.5) - PONTO_PREPARO.get(estado, 0.0)) * DURACAO.get(estado, 0.6) / maxf(0.05, velocidade)
+
+
+## Segundos do começo até o ponto de preparo.
+func tempo_ate_preparo(estado: Estado) -> float:
+	return PONTO_PREPARO.get(estado, 0.0) * DURACAO.get(estado, 0.6) / maxf(0.05, velocidade)
+
+
+func em_acao() -> bool:
+	return _acao != -1
+
+
+func acao_atual() -> int:
+	return _acao
+
+
+## Interrompe a ação atual (sem tocar outra).
+func parar_acao() -> void:
+	_acao = -1
+	_p = 0.0
+	_segurando = false
+
+
 ## Volta à vida (limpa os destroços e remonta as partes).
 func reviver() -> void:
 	morto = false
+	guarda = false
+	atordoado = false
+	agachado = false
+	_segurando = false
 	_fase_morte = 0
 	_acao = -1
 	_p = 0.0
@@ -180,8 +253,14 @@ func _process(delta: float) -> void:
 	if morto:
 		_processar_morte(delta)
 		return
+	_suave_guarda = move_toward(_suave_guarda, 1.0 if guarda else 0.0, delta * 9.0)
+	_suave_agachado = move_toward(_suave_agachado, 1.0 if agachado else 0.0, delta * 6.0)
+	_suave_atordoado = move_toward(_suave_atordoado, 1.0 if atordoado else 0.0, delta * 5.0)
 	if _acao != -1:
 		_p = minf(_p + delta * velocidade / DURACAO[_acao], 1.0)
+		if _segurando and _p >= PONTO_PREPARO.get(_acao, 0.0):
+			_p = PONTO_PREPARO[_acao]
+			_t_segura += delta
 		if _p >= 1.0:
 			var fim: int = _acao
 			_acao = -1
@@ -207,6 +286,12 @@ func _process(delta: float) -> void:
 		_rot("braco_d", Vector3.BACK, -0.5)
 	if carga > 0.0 and _acao == -1:
 		_carregando()
+	if _suave_agachado > 0.0:
+		_agachar(_suave_agachado)
+	if _suave_guarda > 0.0 and _acao == -1:
+		_guarda(_suave_guarda)
+	if _suave_atordoado > 0.0:
+		_atordoar(_suave_atordoado)
 	match _acao:
 		Estado.ATACAR: _atacar(_p)
 		Estado.MAGIA: _magia(_p)
@@ -220,9 +305,28 @@ func _process(delta: float) -> void:
 		Estado.SOCO: _soco(_p)
 		Estado.CORTE: _corte(_p)
 		Estado.DESLIZE: _deslize(_p)
+		Estado.APARAR: _aparar(_p)
+		Estado.BEBER: _beber(_p)
+		Estado.RECUO: _recuo(_p)
+		Estado.ROLAR: _rolar(_p)
+		Estado.ESTOCADA: _estocada(_p)
+		Estado.VARRER: _varrer(_p)
+		Estado.DISPARO: _disparo(_p)
+		Estado.PANCADA: _pancada_arma(_p)
+	if _segurando:
+		# aviso: treme no ponto de preparo
+		var k := minf(1.0, _t_segura * 2.0)
+		_raiz.position.x += sin(_t * 60.0) * 0.012 * k
 	if _partes.has("bolsa"):
 		_partes["bolsa"].visible = bolsa_na_mao
-	_aplicar_flash((1.0 - _p) * 0.8 if _acao == Estado.DANO else 0.0)
+	var fl := 0.0
+	if _acao == Estado.DANO:
+		fl = (1.0 - _p) * 0.8
+	elif _segurando:
+		fl = 0.12 + 0.12 * sin(_t_segura * 22.0)
+	elif atordoado:
+		fl = 0.18 + 0.12 * sin(_t * 9.0)
+	_aplicar_flash(fl)
 
 
 # --- Locomoção ----------------------------------------------------------------
@@ -361,13 +465,13 @@ func _varrida(p: float, lado: float) -> void:
 	var volta: float
 	var inclina: float
 	var torcao: float
-	if p < 0.25:  # prepara: bolsa vai para o lado, tronco torce para trás
-		var k := ease(p / 0.25, 0.5)
+	if p < 0.38:  # prepara: bolsa vai para o lado, tronco torce para trás
+		var k := ease(p / 0.38, 0.5)
 		volta = lerpf(0.0, PI * 0.5, k)
 		inclina = lerpf(0.0, 1.25, k)
 		torcao = lerpf(0.0, 0.7, k)
 	elif p < 0.55:  # varre pela frente
-		var k := ease((p - 0.25) / 0.3, 1.8)
+		var k := ease((p - 0.38) / 0.17, 1.8)
 		volta = lerpf(PI * 0.5, PI * 1.55, k)
 		inclina = 1.25
 		torcao = lerpf(0.7, -0.8, k)
@@ -437,6 +541,9 @@ func _mergulho(p: float) -> void:
 
 
 func _forte(p: float) -> void:
+	if arma != "":
+		_forte_arma(p)
+		return
 	_pancada(p, 2.3, 0.02, 0.22)
 	_raiz.position.y -= sin(clampf((p - 0.2) / 0.4, 0.0, 1.0) * PI) * 0.1
 
@@ -445,6 +552,23 @@ func _forte(p: float) -> void:
 func _carregando() -> void:
 	var c := clampf(carga, 0.0, 1.0)
 	var tremor := sin(_t * 70.0) * 0.04 * c
+	if arma == "arco":
+		# puxa a corda: braço esquerdo esticado, direito recuando
+		_rot("tronco", Vector3.UP, 0.35)
+		_rot("braco_e", Vector3.RIGHT, -1.55)
+		_rot("braco_e", Vector3.BACK, -0.35)
+		_rot("braco_d", Vector3.RIGHT, -1.45 + 0.1 * c + tremor)
+		_rot("braco_d", Vector3.BACK, 0.5 + 0.5 * c)
+		return
+	if arma == "corpo":
+		# arma erguida acima do ombro, tremendo
+		_rot("braco_d", Vector3.RIGHT, -2.8 - 0.2 * c + tremor)
+		_rot("braco_e", Vector3.RIGHT, -2.2)
+		_rot("tronco", Vector3.UP, 0.35 * c)
+		_rot("tronco", Vector3.RIGHT, -0.2 - 0.1 * c)
+		_raiz.position.y -= 0.06 * c
+		_raiz.position.x += tremor * 0.5
+		return
 	_rot("bolsa", Vector3.RIGHT, 2.1 + 0.3 * c + tremor)
 	_rot("tronco", Vector3.RIGHT, -0.25 - 0.1 * c)
 	_rot("braco_d", Vector3.RIGHT, -2.7)
@@ -493,6 +617,212 @@ func _corte(p: float) -> void:
 	_rot("braco_d", Vector3.RIGHT, ang)
 	_rot("tronco", Vector3.RIGHT, clampf(-ang, 0.0, 1.0) * 0.15)
 	_rot("tronco", Vector3.UP, -0.3 * sin(p * PI))
+
+
+## Guarda: bolsa (ou braços) na frente do corpo.
+func _guarda(k: float) -> void:
+	if arma != "":
+		_rot("braco_d", Vector3.RIGHT, -1.35 * k)
+		_rot("braco_d", Vector3.BACK, 0.9 * k)
+		_rot("braco_e", Vector3.RIGHT, -1.2 * k)
+		_rot("braco_e", Vector3.BACK, -0.5 * k)
+		_rot("tronco", Vector3.RIGHT, 0.12 * k)
+		_raiz.position.z -= 0.05 * k
+		return
+	if _partes.has("bolsa") and bolsa_na_mao:
+		_bolsa_orbita(1.0 * k, PI * 0.85 * k)
+		_rot("braco_d", Vector3.RIGHT, -1.3 * k)
+		_rot("braco_e", Vector3.RIGHT, -1.1 * k)
+		_rot("braco_d", Vector3.BACK, 0.35 * k)
+		_rot("tronco", Vector3.RIGHT, 0.12 * k)
+	elif _partes.has("braco_d"):
+		_rot("braco_d", Vector3.RIGHT, -1.6 * k)
+		_rot("braco_e", Vector3.RIGHT, -1.6 * k)
+		_rot("braco_d", Vector3.BACK, 0.7 * k)
+		_rot("braco_e", Vector3.BACK, -0.7 * k)
+		_rot("tronco", Vector3.RIGHT, 0.15 * k)
+	else:
+		var principal := "corpo" if _partes.has("corpo") else "tronco"
+		_rot(principal, Vector3.RIGHT, -0.25 * k)
+	_raiz.position.z -= 0.05 * k
+
+
+## Postura quebrada: curvado, cabeça baixa, balançando.
+func _atordoar(k: float) -> void:
+	var balanca := sin(_t * 3.0) * 0.12
+	var principal := "tronco" if _partes.has("tronco") else "corpo"
+	_rot(principal, Vector3.RIGHT, 0.55 * k)
+	_rot(principal, Vector3.BACK, balanca * k)
+	_rot("cabeca", Vector3.RIGHT, 0.45 * k)
+	_rot("braco_d", Vector3.RIGHT, 0.4 * k)
+	_rot("braco_e", Vector3.RIGHT, 0.4 * k)
+	_raiz.position.y -= 0.1 * k
+
+
+func _agachar(k: float) -> void:
+	_rot("tronco", Vector3.RIGHT, 0.35 * k)
+	_rot("perna_e", Vector3.RIGHT, -0.7 * k)
+	_rot("perna_d", Vector3.RIGHT, -0.5 * k)
+	_rot("cabeca", Vector3.RIGHT, -0.2 * k)
+	_raiz.position.y -= 0.2 * k
+
+
+## Aparar: a bolsa estala para a frente com um tranco.
+func _aparar(p: float) -> void:
+	var k := sin(clampf(p / 0.9, 0.0, 1.0) * PI)
+	if arma != "":
+		_rot("braco_d", Vector3.BACK, 1.1)
+		_rot("braco_e", Vector3.BACK, -0.6)
+	elif bolsa_na_mao:
+		_bolsa_orbita(1.15, PI * 0.9)
+	_rot("braco_d", Vector3.RIGHT, -1.5)
+	_rot("braco_e", Vector3.RIGHT, -1.3)
+	_rot("tronco", Vector3.RIGHT, -0.15 * k)
+	_raiz.position.z -= 0.12 * k
+
+
+## Bebe do frasco: braço à boca, cabeça para trás.
+func _beber(p: float) -> void:
+	var k := sin(clampf(p / 0.95, 0.0, 1.0) * PI)
+	_rot("braco_e", Vector3.RIGHT, -2.4 * k)
+	_rot("braco_e", Vector3.BACK, -0.5 * k)
+	_rot("cabeca", Vector3.RIGHT, -0.45 * k)
+	_rot("tronco", Vector3.RIGHT, -0.1 * k)
+
+
+## Recuo: golpe aparado ou guarda quebrada; tropeça para trás.
+func _recuo(p: float) -> void:
+	var k := sin(clampf(p, 0.0, 1.0) * PI)
+	var principal := "tronco" if _partes.has("tronco") else "corpo"
+	_rot(principal, Vector3.RIGHT, -0.5 * k)
+	_rot("cabeca", Vector3.RIGHT, -0.35 * k)
+	_rot("braco_d", Vector3.RIGHT, -0.9 * k)
+	_rot("braco_e", Vector3.RIGHT, -0.7 * k)
+	_rot("braco_d", Vector3.BACK, 0.8 * k)
+	_rot("braco_e", Vector3.BACK, -0.8 * k)
+	_raiz.position.z -= 0.18 * k
+
+
+## Rolamento de esquiva: cambalhota para a frente.
+func _rolar(p: float) -> void:
+	var q := clampf(p / 0.85, 0.0, 1.0)
+	var k := ease(q, -1.4)
+	var centro := 0.45
+	var giro := Transform3D(Basis(Vector3.RIGHT, k * TAU), Vector3.ZERO)
+	var pivo := Transform3D(Basis(), Vector3(0, centro, 0))
+	_raiz.transform = pivo * giro * pivo.affine_inverse() * _raiz.transform
+	_raiz.position.y -= sin(q * PI) * 0.18
+	var dobra := sin(q * PI)
+	_rot("perna_e", Vector3.RIGHT, -1.4 * dobra)
+	_rot("perna_d", Vector3.RIGHT, -1.4 * dobra)
+	_rot("braco_e", Vector3.RIGHT, -1.0 * dobra)
+	_rot("braco_d", Vector3.RIGHT, -1.0 * dobra)
+	_rot("tronco", Vector3.RIGHT, 0.6 * dobra)
+	_rot("cabeca", Vector3.RIGHT, 0.4 * dobra)
+
+
+## Estocada (lança): recua o braço e estica para a frente com o corpo.
+func _estocada(p: float) -> void:
+	var braco: float
+	var torcao: float
+	var avanco: float
+	if p < 0.4:
+		var k := ease(p / 0.4, 0.5)
+		braco = lerpf(0.0, -1.1, k)
+		torcao = lerpf(0.0, 0.5, k)
+		avanco = lerpf(0.0, -0.08, k)
+	elif p < 0.55:
+		var k := ease((p - 0.4) / 0.15, 2.0)
+		braco = lerpf(-1.1, -1.6, k)
+		torcao = lerpf(0.5, -0.35, k)
+		avanco = lerpf(-0.08, 0.3, k)
+	else:
+		var k := ease((p - 0.55) / 0.45, 0.5)
+		braco = lerpf(-1.6, 0.0, k)
+		torcao = lerpf(-0.35, 0.0, k)
+		avanco = lerpf(0.3, 0.0, k)
+	_rot("braco_d", Vector3.RIGHT, braco)
+	_rot("braco_e", Vector3.RIGHT, braco * 0.7)
+	_rot("tronco", Vector3.UP, torcao)
+	_rot("tronco", Vector3.RIGHT, maxf(0.0, avanco) * 0.6)
+	_raiz.position.z += avanco
+
+
+## Varrida larga com a arma (foice): da direita para a esquerda.
+func _varrer(p: float) -> void:
+	var torcao: float
+	if p < 0.4:
+		torcao = lerpf(0.0, 1.0, ease(p / 0.4, 0.5))
+	elif p < 0.58:
+		torcao = lerpf(1.0, -1.2, ease((p - 0.4) / 0.18, 1.8))
+	else:
+		torcao = lerpf(-1.2, 0.0, ease((p - 0.58) / 0.42, 0.5))
+	var braco := sin(clampf(p / 0.85, 0.0, 1.0) * PI)
+	_rot("tronco", Vector3.UP, torcao)
+	_rot("braco_d", Vector3.RIGHT, -1.5 * braco)
+	_rot("braco_d", Vector3.BACK, 0.4 * braco)
+	_rot("braco_e", Vector3.RIGHT, -1.2 * braco)
+	_raiz.position.z += sin(clampf((p - 0.3) / 0.4, 0.0, 1.0) * PI) * 0.12
+
+
+## Disparo de arco: mira, solta e o braço da corda dá o tranco para trás.
+func _disparo(p: float) -> void:
+	var mira := sin(clampf(p / 0.95, 0.0, 1.0) * PI * 0.5 + PI * 0.5 * clampf((p - 0.6) / 0.4, 0.0, 1.0))
+	var solta := clampf((p - 0.4) / 0.12, 0.0, 1.0)
+	_rot("tronco", Vector3.UP, 0.35 * mira)
+	_rot("braco_e", Vector3.RIGHT, -1.55 * mira)
+	_rot("braco_e", Vector3.BACK, -0.35 * mira)
+	_rot("braco_d", Vector3.RIGHT, (-1.45 + 0.4 * solta) * mira)
+	_rot("braco_d", Vector3.BACK, (0.9 - 0.3 * solta) * mira)
+
+
+## Pancada com as duas mãos (martelo, maça): ergue alto e desce com o corpo.
+func _pancada_arma(p: float) -> void:
+	var ang: float
+	var corpo: float
+	if p < 0.42:
+		var k := ease(p / 0.42, 0.5)
+		ang = lerpf(0.0, -3.0, k)
+		corpo = lerpf(0.0, -0.25, k)
+	elif p < 0.52:
+		var k := ease((p - 0.42) / 0.1, 2.2)
+		ang = lerpf(-3.0, -0.4, k)
+		corpo = lerpf(-0.25, 0.45, k)
+	elif p < 0.66:
+		ang = -0.4
+		corpo = 0.45
+	else:
+		var k := ease((p - 0.66) / 0.34, 0.5)
+		ang = lerpf(-0.4, 0.0, k)
+		corpo = lerpf(0.45, 0.0, k)
+	_rot("braco_d", Vector3.RIGHT, ang)
+	_rot("braco_e", Vector3.RIGHT, ang)
+	_rot("braco_e", Vector3.BACK, -0.3 * clampf(-ang / 3.0, 0.0, 1.0))
+	_rot("tronco", Vector3.RIGHT, corpo)
+	_rot("cabeca", Vector3.RIGHT, corpo * 0.4)
+	_raiz.position.z += maxf(0.0, corpo) * 0.3
+	_raiz.position.y -= maxf(0.0, corpo) * 0.1
+
+
+## Golpe forte com arma: desce de cima (já erguida na carga).
+func _forte_arma(p: float) -> void:
+	var ang: float
+	var corpo: float
+	if p < 0.24:
+		var k := ease(p / 0.24, 2.2)
+		ang = lerpf(-3.0, -0.3, k)
+		corpo = lerpf(-0.25, 0.5, k)
+	elif p < 0.45:
+		ang = -0.3
+		corpo = 0.5
+	else:
+		var k := ease((p - 0.45) / 0.55, 0.5)
+		ang = lerpf(-0.3, 0.0, k)
+		corpo = lerpf(0.5, 0.0, k)
+	_rot("braco_d", Vector3.RIGHT, ang)
+	_rot("braco_e", Vector3.RIGHT, ang * 0.8)
+	_rot("tronco", Vector3.RIGHT, corpo)
+	_raiz.position.z += maxf(0.0, corpo) * 0.35
 
 
 ## Deslize: abaixa e inclina para a frente.

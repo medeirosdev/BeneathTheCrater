@@ -10,14 +10,19 @@ const TEXTO_FRACO := Color("#7d8696")
 const GELO := Color("#8fe3ff")
 
 const CONTROLES := [
-	["WASD", "andar"],
-	["Clique esquerdo", "combo de bolsa: lado, revés, giro"],
-	["Segurar o clique", "carrega o golpe forte"],
-	["Clique direito", "arremessa a bolsa (explode com todos os itens)"],
-	["Espaço", "pulo · clique no ar = mergulho com a bolsa"],
-	["Shift", "deslize (esquiva)"],
-	["E", "pegar item · abrir baú · revirar corpo · romper o selo"],
-	["Tab / I", "bolsa e equipamento (X largar, Q bolso)"],
+	["WASD", "andar (devagar: cada passo conta)"],
+	["Clique esquerdo", "golpe da arma (ou da bolsa) · segurar = golpe forte"],
+	["Clique direito", "guarda · no instante do golpe = APARAR"],
+	["Shift", "rolar (invulnerável no meio)"],
+	["Q / roda", "trocar entre a arma da mão e a bolsa"],
+	["C", "agachar (furtivo: golpe fatal pelas costas)"],
+	["R", "beber do frasco (deixa você aberto)"],
+	["F", "arremessar a bolsa (explode com os itens)"],
+	["Espaço", "pulo · clique no ar = mergulho"],
+	["E", "pegar · abrir baú · revirar corpo · descansar na fogueira"],
+	["K", "Árvore do Abismo (gaste almas)"],
+	["Tab / I", "bolsa e equipamento"],
+	["F1", "mostrar a ajuda"],
 	["Esc", "pausa"],
 ]
 

@@ -48,6 +48,8 @@ const DURACAO := {
 ## Ponto (0..1) da animação em que o golpe fica "preso" durante o aviso
 ## (preparar/soltar) e ponto do impacto.
 const PONTO_PREPARO := {Estado.ATACAR: 0.42, Estado.MAGIA: 0.42, Estado.FORTE: 0.02}
+## Fração da animação em que o golpe com arma acerta (para casar com GolpesArmas).
+const CONTATO_ARMA := {Estado.CORTE: 0.4, Estado.VARRER: 0.48, Estado.ESTOCADA: 0.45, Estado.PANCADA: 0.4737}
 const PONTO_IMPACTO := {Estado.ATACAR: 0.56, Estado.MAGIA: 0.6, Estado.FORTE: 0.24}
 ## Tempo de "aviso" (tremor e clarão) antes de quebrar, por estilo de morte.
 const PRE_MORTE := {Morte.DESMONTAR: 0.25, Morte.EXPLODIR: 0.4, Morte.DESMORONAR: 0.75, Morte.DESINTEGRAR: 0.5}
@@ -118,6 +120,14 @@ var _malhas: Array[MeshInstance3D] = []
 var _altura := -1.0
 ## Arma de duas mãos: o braço esquerdo acompanha o direito.
 var duas_maos := false
+## Base da arma na mão ("lanca", "espada"...): cada uma tem pose e golpes
+## próprios (GolpesArmas). Vazio = animação genérica.
+var tipo_arma := ""
+## Passo do combo do golpe atual (escolhe a animação da arma).
+var passo_golpe := 0
+## Nó na mão direita que segura a arma (ModelosItens.prender): gira a arma
+## em relação ao braço.
+var punho: Node3D
 ## Morte "aniquilado" (morreu num golpe só): explode na hora, muito mais forte,
 ## jogando os voxels na direção do golpe.
 var super_morte := false
@@ -298,6 +308,8 @@ func _process(delta: float) -> void:
 
 	for nome in _partes:
 		_partes[nome].transform = _repouso[nome]
+	if is_instance_valid(punho):
+		punho.basis = Basis.IDENTITY
 	for nome in escala_partes:
 		if _partes.has(nome):
 			_partes[nome].scale = Vector3.ONE * escala_partes[nome]
@@ -329,6 +341,19 @@ func _process(delta: float) -> void:
 
 
 func _pose_da_acao() -> void:
+	if _golpe_proprio():
+		_animar_golpe_arma()
+	else:
+		_pose_padrao()
+	_pos_acao()
+
+
+## O golpe atual tem animação própria da arma na mão?
+func _golpe_proprio() -> bool:
+	return arma == "corpo" and CONTATO_ARMA.has(_acao) and GolpesArmas.tem(tipo_arma) and locomocao == Locomocao.BIPEDE
+
+
+func _pose_padrao() -> void:
 	match _acao:
 		Estado.ATACAR: _atacar(_p)
 		Estado.MAGIA: _magia(_p)
@@ -350,6 +375,9 @@ func _pose_da_acao() -> void:
 		Estado.VARRER: _varrer(_p)
 		Estado.DISPARO: _disparo_besta(_p) if arma == "besta" else _disparo(_p)
 		Estado.PANCADA: _pancada_arma(_p)
+
+
+func _pos_acao() -> void:
 	if _segurando:
 		# aviso: treme no ponto de preparo
 		var k := minf(1.0, _t_segura * 2.0)
@@ -605,6 +633,10 @@ func _prontidao() -> void:
 		_rot("braco_d", Vector3.BACK, 0.1)
 		_rot("braco_e", Vector3.RIGHT, -1.3 + sin(c) * 0.1 * a)
 		_rot("braco_e", Vector3.BACK, -0.55)
+		return
+	if arma == "corpo" and GolpesArmas.PRONTO.has(tipo_arma):
+		_aplicar_canais(GolpesArmas.PRONTO[tipo_arma], 0.75)
+		_rot("braco_d", Vector3.RIGHT, sin(_t * 2.0) * 0.03)
 		return
 	_rot("braco_d", Vector3.RIGHT, -0.6 - sin(c) * 0.4 * a + sin(_t * 2.0) * 0.03)
 	_rot("braco_d", Vector3.BACK, 0.18)
@@ -1304,6 +1336,60 @@ func _faiscas(pos: Vector3, cor: Color, quantidade: int, energia := 6.0) -> void
 	p.global_position = pos
 	p.emitting = true
 	p.finished.connect(p.queue_free)
+
+
+# --- Golpes próprios de cada arma ---------------------------------------------
+
+func _animar_golpe_arma() -> void:
+	var pc: float = CONTATO_ARMA[_acao]
+	var u: float
+	if _p < pc:
+		u = _p / pc * GolpesArmas.CONTATO
+	else:
+		u = GolpesArmas.CONTATO + (_p - pc) / maxf(0.001, 1.0 - pc) * (1.0 - GolpesArmas.CONTATO)
+	_aplicar_canais(GolpesArmas.amostrar(tipo_arma, passo_golpe, u), 1.0)
+
+
+## Balanço dos braços que a passada (_bipede) colocou.
+func _balanco_bracos() -> float:
+	var c := _fase_passo if cadencia != 1.0 else _t * 7.0
+	return sin(c) * (0.6 + 0.35 * corrida * _passo) * _passo
+
+
+## Aplica os canais de GolpesArmas. `firmeza` = quanto do balanço da
+## corrida os braços cancelam (a arma não sacode).
+func _aplicar_canais(v: Dictionary, firmeza: float) -> void:
+	var bal := _balanco_bracos() * firmeza
+	_rot("braco_d", Vector3.RIGHT, v.get("bdx", 0.0) - bal)
+	_rot("braco_d", Vector3.BACK, v.get("bdz", 0.0))
+	_rot("braco_d", Vector3.UP, v.get("bdy", 0.0))
+	if v.has("bex") or v.has("bez"):
+		_rot("braco_e", Vector3.RIGHT, v.get("bex", 0.0) + bal)
+		_rot("braco_e", Vector3.BACK, v.get("bez", 0.0))
+		_rot("braco_e", Vector3.UP, v.get("bey", 0.0))
+	_rot("tronco", Vector3.RIGHT, v.get("trx", 0.0))
+	_rot("tronco", Vector3.UP, v.get("try", 0.0))
+	_rot("tronco", Vector3.BACK, v.get("trz", 0.0))
+	_rot("cabeca", Vector3.RIGHT, v.get("cbx", 0.0))
+	_rot("perna_e", Vector3.RIGHT, v.get("pex", 0.0))
+	_rot("perna_d", Vector3.RIGHT, v.get("pdx", 0.0))
+	if is_instance_valid(punho):
+		var puy: float = v.get("puy", 0.0)
+		var pux: float = v.get("pux", 0.0)
+		if puy != 0.0:
+			punho.rotate_object_local(Vector3.UP, puy)
+		if pux != 0.0:
+			punho.rotate_object_local(Vector3.RIGHT, pux)
+	_raiz.position += Vector3(v.get("rx", 0.0), v.get("ry", 0.0), v.get("rz", 0.0))
+	var g: float = v.get("g", 0.0)
+	if g != 0.0:
+		_raiz.rotate_y(g)
+
+
+## Passo do combo do próximo golpe (replicado no co-op).
+func definir_golpe(passo: int) -> void:
+	passo_golpe = passo
+	acao_rede.emit(4, passo)
 
 
 # --- Ajudantes ----------------------------------------------------------------

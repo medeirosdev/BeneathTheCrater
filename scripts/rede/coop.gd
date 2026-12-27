@@ -188,6 +188,7 @@ func _aplicar_acao(rig: RigVoxel, tipo: int, estado: int) -> void:
 		1: rig.preparar(estado)
 		2: rig.soltar()
 		3: rig.parar_acao()
+		4: rig.passo_golpe = estado
 
 
 func _avatar(id: int) -> Dictionary:

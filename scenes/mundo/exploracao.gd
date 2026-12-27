@@ -2294,11 +2294,13 @@ func _golpe_arma() -> void:
 		var passo: Dictionary = passos[_combo % passos.size()]
 		g = g.merged(passo, true)
 		estado = passo["anim"]
+		jogador.definir_golpe(_combo % passos.size())
 		if _combo % passos.size() == passos.size() - 1:
 			_encadear_ok = false  # finalizador: não emenda, recupera
 	else:
 		var anims: Array = g["anims"]
 		estado = anims[_combo % anims.size()]
+		jogador.definir_golpe(_combo % anims.size())
 	if g.has("tiro"):
 		_mirar_e_avancar(8.0, 0.0)
 	else:

@@ -58,9 +58,20 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 		mi.scale = Vector3.ONE * 0.8
 		mi.position = MAO - mi.basis * Vector3(0, EMPUNHADURA[base], 0)
 	else:
-		# na mão direita, lâmina para a frente e um pouco para cima
+		# na mão direita, lâmina para a frente e um pouco para cima; presa num
+		# "punho" no centro da luva, que o rig gira nos golpes de cada arma
 		mi.rotation = Vector3(PI * 0.44, 0, 0)
-		mi.position = MAO - mi.basis * Vector3(0, EMPUNHADURA.get(base, 0.12), 0)
+		mi.position = -(mi.basis * Vector3(0, EMPUNHADURA.get(base, 0.12), 0))
+		var punho := Node3D.new()
+		punho.position = MAO
+		punho.add_child(mi)
+		rig.no_parte(parte).add_child(punho)
+		rig.punho = punho
+		rig.tipo_arma = base
+		mi.tree_exiting.connect(func():
+			if mi.is_queued_for_deletion() and is_instance_valid(punho):
+				punho.queue_free())
+		return mi
 	rig.no_parte(parte).add_child(mi)
 	return mi
 

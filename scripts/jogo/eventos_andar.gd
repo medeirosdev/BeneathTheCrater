@@ -212,13 +212,14 @@ func _seguro() -> bool:
 
 
 func _processar_atual(delta: float) -> void:
-	var alvo_dens: float = 0.05 if m.sala.escuro else 0.025
+	# névoa comum por distância (a volumétrica saiu: pesava demais)
+	var alvo_dens: float = 0.02 if m.sala.escuro else 0.012
 	match atual:
-		"nevasca": alvo_dens = 0.05
-		"nevoa": alvo_dens = 0.065
-		"chuva": alvo_dens = 0.035
+		"nevasca": alvo_dens = 0.024
+		"nevoa": alvo_dens = 0.032
+		"chuva": alvo_dens = 0.017
 	if m._env:
-		m._env.volumetric_fog_density = move_toward(m._env.volumetric_fog_density, alvo_dens, delta * 0.02)
+		m._env.fog_density = move_toward(m._env.fog_density, alvo_dens, delta * 0.01)
 	Som.vento_extra = move_toward(Som.vento_extra, 1.0 if atual in ["nevasca", "chuva"] else 0.0, delta * 0.3)
 	if m._nevasca_fx:
 		m._nevasca_fx.position = m.jogador.position + Vector3(-4, 5, 0)

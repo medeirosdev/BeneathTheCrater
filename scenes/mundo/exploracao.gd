@@ -496,7 +496,7 @@ func _aplicar_bioma() -> void:
 	var b := Biomas.por_id(andar.get("bioma", "gelo"))
 	if _env:
 		_env.ambient_light_color = b["ambiente"]
-		_env.volumetric_fog_albedo = b["nevoa"]
+		_env.fog_light_color = (b["nevoa"] as Color).darkened(0.7)
 		_env.background_color = b["fundo"]
 	if _numero > 1:
 		get_tree().create_timer(0.9).timeout.connect(func():
@@ -793,7 +793,8 @@ func _aplicar_escuridao() -> void:
 	var trevas := sala.escuro and not _buffs.has("sinal")
 	if _env:
 		_env.ambient_light_energy = 0.0 if trevas else 0.45
-		_env.volumetric_fog_density = 0.03 if trevas else 0.025
+		_env.fog_density = 0.02 if trevas else 0.012
+		_env.fog_light_energy = 0.0 if trevas else 1.0
 		_env.ambient_light_color = b["ambiente"]
 		_env.background_energy_multiplier = 0.0 if trevas else 1.0
 	if _lua:
@@ -6314,10 +6315,13 @@ func _criar_ambiente() -> void:
 	env.glow_intensity = 0.9
 	env.glow_bloom = 0.06
 	env.glow_hdr_threshold = 0.9
-	env.volumetric_fog_enabled = true
-	env.volumetric_fog_density = 0.025
-	env.volumetric_fog_albedo = Color("#8899b0")
-	env.volumetric_fog_anisotropy = 0.45
+	# névoa comum por distância (a volumétrica pesava demais)
+	env.volumetric_fog_enabled = false
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color("#8899b0").darkened(0.7)
+	env.fog_density = 0.012
+	env.fog_sky_affect = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

@@ -1,8 +1,8 @@
 class_name Graficos
 extends RefCounted
 ## Qualidade gráfica (Alta / Média / Baixa), salva em user://config.cfg.
-## Alta: tudo ligado (SMAA). Média: sem névoa volumétrica, FXAA.
-## Baixa: sem névoa, sem SSAO, sem sombras dinâmicas e resolução 3D a 80%.
+## Alta: tudo ligado (SMAA). Média: FXAA.
+## Baixa: sem SSAO, sem sombras dinâmicas e resolução 3D a 80%.
 ## Sombras de luzes pontuais (fogueira, farol) só na Alta.
 
 const NOMES := ["Baixa", "Média", "Alta"]
@@ -33,7 +33,7 @@ static func aplicar(raiz: Node, env: Environment) -> void:
 	var q := atual()
 	var vp := raiz.get_viewport()
 	if env:
-		env.volumetric_fog_enabled = q >= 2
+		env.volumetric_fog_enabled = false
 		env.ssao_enabled = q >= 1
 	# SMAA: borda limpa nos voxels sem o custo do MSAA (que pesava ~5 ms)
 	vp.msaa_3d = Viewport.MSAA_DISABLED

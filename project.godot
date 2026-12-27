@@ -60,8 +60,6 @@ mover_direita={
 [rendering]
 
 anti_aliasing/quality/msaa_3d=0
-environment/volumetric_fog/volume_size=48
-environment/volumetric_fog/volume_depth=48
 environment/defaults/default_clear_color=Color(0.05, 0.06, 0.09, 1)
 
 [shader_globals]
@@ -69,11 +67,6 @@ environment/defaults/default_clear_color=Color(0.05, 0.06, 0.09, 1)
 molhado={
 "type": "float",
 "value": 0.0
-}
-
-detalhe_superficie={
-"type": "float",
-"value": 1.0
 }
 
 brilho_emissao={

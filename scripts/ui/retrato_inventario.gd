@@ -6,7 +6,7 @@ extends PanelContainer
 var _vp: SubViewport
 var _rig: RigVoxel
 var _base: Node3D
-var _giro := 0.4
+var _giro := -1.0
 var _arrastando := false
 var _nome: Label
 var _stats: RichTextLabel
@@ -113,6 +113,10 @@ func atualizar(bolsa: Bolsa, titulo: String, linhas_stats: String) -> void:
 	if not arma.is_empty():
 		_rig.arma = arma["base"] if arma["base"] in ["arco", "besta"] else "corpo"
 		ModelosItens.prender(_rig, arma, true)
+	var esc: Dictionary = bolsa.equipado.get("escudo", {})
+	if not esc.is_empty():
+		var livre: bool = arma.is_empty() or (arma["base"] not in ["arco", "besta"] and not Itens.BASES[arma["base"]].get("duas_maos", false))
+		ModelosItens.prender_escudo(_rig, esc, livre)
 	var cap: Dictionary = bolsa.equipado["capacete"]
 	if not cap.is_empty() and _rig.no_parte("cabeca"):
 		var mi := MeshInstance3D.new()

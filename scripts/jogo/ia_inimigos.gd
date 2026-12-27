@@ -44,6 +44,88 @@ func _init(mundo: Node) -> void:
 	m = mundo
 
 
+# --- Alvo (co-op: cada inimigo caça o explorador vivo mais perto) -------------------
+
+var _alvo: Node3D
+var _alvo_id := 0
+
+
+func mirar_id(id: int) -> void:
+	_alvo_id = id
+	_alvo = m.coop.no_de(id) if m.coop else m.jogador
+
+
+func _mirar(e: Dictionary) -> void:
+	if m.coop == null:
+		_alvo = m.jogador
+		_alvo_id = 0
+		return
+	if m._tempo >= e.get("alvo_ate", 0.0):
+		var rig: RigVoxel = e["rig"]
+		var melhor := INF
+		var escolhido := 0
+		for a in m.coop.alvos():
+			if a["morto"]:
+				continue
+			var d: float = (a["no"] as Node3D).position.distance_to(rig.position)
+			if d < melhor:
+				melhor = d
+				escolhido = a["id"]
+		e["alvo_id"] = escolhido
+		e["alvo_ate"] = m._tempo + 1.2
+	mirar_id(e.get("alvo_id", 0))
+
+
+func _pos_alvo() -> Vector3:
+	return (_alvo if is_instance_valid(_alvo) else m.jogador).position
+
+
+func _alvo_morto() -> bool:
+	if _alvo_id == 0 or m.coop == null:
+		return m._morto
+	return m.coop.avatares.get(_alvo_id, {}).get("morto", true)
+
+
+func _alvo_agachado() -> bool:
+	if _alvo_id == 0 or m.coop == null:
+		return m.agachado
+	return is_instance_valid(_alvo) and (_alvo as RigVoxel).agachado
+
+
+func _todos_mortos() -> bool:
+	return m.coop.todos_mortos() if m.coop else m._morto
+
+
+func _golpe_id(id: int, g: Dictionary) -> String:
+	return m.coop.golpe_em(id, g) if m.coop else m.receber_golpe(g)
+
+
+func _golpe_area(centro: Vector3, raio: float, g: Dictionary) -> void:
+	if m.coop:
+		m.coop.golpe_area(centro, raio, g)
+	elif Vector2(m.jogador.position.x - centro.x, m.jogador.position.z - centro.z).length() <= raio:
+		m.receber_golpe(g)
+
+
+func _quem_em(chao: Vector3, raio: float) -> int:
+	if m.coop:
+		return m.coop.jogador_em(chao, raio)
+	return 0 if Vector2(m.jogador.position.x - chao.x, m.jogador.position.z - chao.z).length() < raio else -1
+
+
+## Golpe de área: acerta cada explorador dentro do raio.
+func _acertar_area(e: Dictionary, at: Dictionary, centro: Vector3) -> void:
+	if m.coop == null:
+		if _dist_jogador(centro) <= at["raio"]:
+			_acertar(e, at)
+		return
+	for a in m.coop.alvos():
+		var p: Vector3 = (a["no"] as Node3D).position
+		if not a["morto"] and Vector2(p.x - centro.x, p.z - centro.z).length() <= at["raio"]:
+			mirar_id(a["id"])
+			_acertar(e, at)
+
+
 # --- Preparação --------------------------------------------------------------------
 
 func iniciar(e: Dictionary) -> void:
@@ -158,11 +240,10 @@ func ao_morrer(e: Dictionary) -> void:
 	get_tree().create_timer(1.1).timeout.connect(func():
 		if is_instance_valid(marca):
 			marca.queue_free()
-		if m.sala == null or m._morto:
+		if m.sala == null or _todos_mortos():
 			return
-		if _dist_jogador(centro) <= 2.2:
-			m.receber_golpe({"dano": maxi(1, ceili(4 * e["mult_dano"])), "perigo": true, "origem": centro,
-				"dono": {}, "tipo": "area_proprio", "elemento": "fogo", "lento": 0.0})
+		_golpe_area(centro, 2.2, {"dano": maxi(1, ceili(4 * e["mult_dano"])), "perigo": true, "origem": centro,
+			"dono": {}, "tipo": "area_proprio", "elemento": "fogo", "lento": 0.0})
 		m._explosao(centro + Vector3(0, 0.5, 0), ["fogo", "meteoro"], 1.3)
 		Som.tocar("explosao_bolsa", centro, 0.0)
 		m.tremer(0.5)
@@ -176,11 +257,10 @@ func _explodir_corpo(e: Dictionary, raio: float, dano: int, el: String, efeitos:
 	get_tree().create_timer(0.8).timeout.connect(func():
 		if is_instance_valid(marca):
 			marca.queue_free()
-		if m.sala == null or m._morto:
+		if m.sala == null or _todos_mortos():
 			return
-		if _dist_jogador(centro) <= raio:
-			m.receber_golpe({"dano": maxi(1, ceili(dano * e["mult_dano"])), "perigo": true, "origem": centro,
-				"dono": e, "tipo": "area_proprio", "elemento": el, "lento": 0.0, "efeitos": efeitos})
+		_golpe_area(centro, raio, {"dano": maxi(1, ceili(dano * e["mult_dano"])), "perigo": true, "origem": centro,
+			"dono": e, "tipo": "area_proprio", "elemento": el, "lento": 0.0, "efeitos": efeitos})
 		m._explosao(centro + Vector3(0, 0.5, 0), [el], 1.1)
 		Som.tocar("explosao_bolsa", centro, -3.0)
 		m.tremer(0.3))
@@ -219,6 +299,7 @@ func processar(delta: float) -> void:
 		return
 	for e in m.sala.inimigos.duplicate():
 		iniciar(e)
+		_mirar(e)
 		var fator: float = m._estados(e, delta)
 		if not m.sala.inimigos.has(e):
 			_limpar_inimigo(e)
@@ -270,7 +351,7 @@ func processar(delta: float) -> void:
 		if e["flinch_t"] > 0.0:
 			e["flinch_t"] -= delta
 			continue
-		if m._morto:
+		if _todos_mortos():
 			if e["fase"] == "":
 				rig.tocar(E.PARADO)
 			_cancelar(e)
@@ -320,7 +401,7 @@ func _mudar_fase(e: Dictionary, fase: int) -> void:
 	m._explosao(rig.position + Vector3(0, 1.2, 0), [el if el != "" else "abismo"], 2.0)
 	m.flutuante(rig.position + Vector3(0, 3.2, 0), "FASE %d" % fase if fase < 3 else "FÚRIA FINAL", Color(1, 0.35, 0.2))
 	# rugido: empurra quem estiver perto
-	var para: Vector3 = m.jogador.position - rig.position
+	var para: Vector3 = _pos_alvo() - rig.position
 	para.y = 0.0
 	if para.length() < 3.6:
 		m._andar(para.normalized() * (3.6 - para.length()) * 0.8)
@@ -355,15 +436,15 @@ func _jogador_aberto() -> bool:
 
 func _perceber(e: Dictionary, delta: float) -> void:
 	var rig: RigVoxel = e["rig"]
-	var para: Vector3 = m.jogador.position - rig.position
+	var para: Vector3 = _pos_alvo() - rig.position
 	para.y = 0.0
 	var dist := para.length()
 	var frente := Vector3(sin(rig.rotation.y), 0, cos(rig.rotation.y))
-	var visao: float = e["perfil"].get("visao", 6.0) * 1.4 * (0.6 if m.agachado else 1.0) * m.mult_visao()
+	var visao: float = e["perfil"].get("visao", 6.0) * 1.4 * (0.6 if _alvo_agachado() else 1.0) * m.mult_visao()
 	var ganho := 0.0
-	if dist < visao and frente.dot(para.normalized()) > 0.05 and not m._morto:
-		ganho += (4.5 if dist < visao * 0.5 else 2.4) * (0.45 if m.agachado else 1.0)
-	elif dist < 3.2 and not m.agachado and not m._morto:
+	if dist < visao and frente.dot(para.normalized()) > 0.05 and not _alvo_morto():
+		ganho += (4.5 if dist < visao * 0.5 else 2.4) * (0.45 if _alvo_agachado() else 1.0)
+	elif dist < 3.2 and not _alvo_agachado() and not _alvo_morto():
 		# sente quem chega perto mesmo pelas costas (passos, respiração)
 		ganho += 1.6
 	if dist < m.ruido * 1.3:
@@ -443,7 +524,7 @@ func furtivo(e: Dictionary) -> bool:
 	if e.get("estado_ia", "dormindo") == "combate" or e.get("chefe", false):
 		return false
 	var rig: RigVoxel = e["rig"]
-	var para: Vector3 = m.jogador.position - rig.position
+	var para: Vector3 = _pos_alvo() - rig.position
 	para.y = 0.0
 	if para.length() > 1.9:
 		return false
@@ -460,7 +541,7 @@ func pode_fatal(e: Dictionary) -> bool:
 func _decidir(e: Dictionary, delta: float, fator: float) -> void:
 	var rig: RigVoxel = e["rig"]
 	var p: Dictionary = e["perfil"]
-	var para: Vector3 = m.jogador.position - rig.position
+	var para: Vector3 = _pos_alvo() - rig.position
 	para.y = 0.0
 	var dist := para.length()
 	var dir := para.normalized() if dist > 0.01 else Vector3.FORWARD
@@ -488,7 +569,7 @@ func _decidir(e: Dictionary, delta: float, fator: float) -> void:
 			rig.tocar(E.ANDAR)
 			return
 	# de costas para mim? ataco antes
-	var frente_j: Vector3 = m._frente()
+	var frente_j: Vector3 = m.coop.frente_de(_alvo_id) if m.coop else m._frente()
 	if dist < 4.0 and frente_j.dot(-dir) < -0.35 and e["recarga"] > 0.2:
 		e["recarga"] -= delta * fator * 1.5
 	# isca no chão: os bichos (não os chefes) correm até ela e ficam comendo
@@ -513,7 +594,7 @@ func _decidir(e: Dictionary, delta: float, fator: float) -> void:
 			return
 	# armadilheiro: se você está numa placa pronta, ele corre para pisar nela
 	if not e["chefe"] and rig.locomocao != RigVoxel.Locomocao.FLUTUANTE:
-		var placa: Vector3 = m.armadilhas.placa_para(m.jogador.position, rig.position)
+		var placa: Vector3 = m.armadilhas.placa_para(_pos_alvo(), rig.position)
 		if placa != Vector3.INF:
 			var rumo := placa - rig.position
 			rumo.y = 0.0
@@ -564,7 +645,7 @@ func _decidir(e: Dictionary, delta: float, fator: float) -> void:
 	for outro in m.sala.inimigos:
 		if outro == e or outro.get("estado_ia", "") != "combate":
 			continue
-		var op: Vector3 = (outro["rig"] as RigVoxel).position - m.jogador.position
+		var op: Vector3 = (outro["rig"] as RigVoxel).position - _pos_alvo()
 		op.y = 0.0
 		if op.length() > pref + 2.5:
 			continue
@@ -687,7 +768,7 @@ func _alcance_corpo(e: Dictionary) -> float:
 func _ve_jogador(e: Dictionary) -> bool:
 	if m._tempo - e.get("los_t", -1.0) > 0.25:
 		e["los_t"] = m._tempo
-		e["los"] = _linha_livre((e["rig"] as RigVoxel).position, m.jogador.position)
+		e["los"] = _linha_livre((e["rig"] as RigVoxel).position, _pos_alvo())
 	return e["los"]
 
 
@@ -711,7 +792,7 @@ func _comecar_fuga(e: Dictionary) -> bool:
 		if not m.sala.tem_porta(d):
 			continue
 		var porta: Vector3 = m.sala.pos_porta(d)
-		var valor: float = porta.distance_to(m.jogador.position) - porta.distance_to(rig.position) * 0.6
+		var valor: float = porta.distance_to(_pos_alvo()) - porta.distance_to(rig.position) * 0.6
 		if valor > maior:
 			maior = valor
 			melhor = d
@@ -829,14 +910,14 @@ func _comecar(e: Dictionary, at: Dictionary) -> void:
 		"area_proprio":
 			e["marcas"] = [_marca_chao(rig.position, at["raio"], e["t_fase"], true)]
 		"investida":
-			e["dir"] = (m.jogador.position - rig.position).normalized()
+			e["dir"] = (_pos_alvo() - rig.position).normalized()
 			e["dir"].y = 0.0
 			e["marcas"] = [_marca_linha(rig.position, e["dir"], at["alcance"], e["t_fase"], e["perigo_vis"])]
 		"area_alvo":
 			e["alvos"] = []
 			for i in at.get("n", 1):
 				var off := Vector3.ZERO if i == 0 else Vector3(randf_range(-1.8, 1.8), 0, randf_range(-1.8, 1.8))
-				var alvo: Vector3 = m.jogador.position + off
+				var alvo: Vector3 = _pos_alvo() + off
 				alvo.y = 0.0
 				e["alvos"].append(alvo)
 				e["marcas"].append(_marca_chao(alvo, at["raio"], e["t_fase"], true))
@@ -851,7 +932,7 @@ func _fase(e: Dictionary, delta: float) -> void:
 	e["t_fase"] -= delta
 	match e["fase"]:
 		"aviso":
-			var para: Vector3 = m.jogador.position - rig.position
+			var para: Vector3 = _pos_alvo() - rig.position
 			para.y = 0.0
 			var giro: float = e["perfil"].get("giro", 4.0) * 0.6
 			match at.get("tipo", ""):
@@ -866,7 +947,7 @@ func _fase(e: Dictionary, delta: float) -> void:
 				"area_alvo":
 					# o círculo segue o jogador nos primeiros 60% do aviso
 					if e["t_fase"] > e["aviso_total"] * 0.4:
-						var base: Vector3 = Vector3(m.jogador.position.x, 0, m.jogador.position.z)
+						var base: Vector3 = Vector3(_pos_alvo().x, 0, _pos_alvo().z)
 						var delta_alvo: Vector3 = base - e["alvos"][0]
 						for i in e["alvos"].size():
 							e["alvos"][i] += delta_alvo
@@ -927,7 +1008,7 @@ func _impacto(e: Dictionary) -> void:
 	var aparado := false
 	match at["tipo"]:
 		"corpo":
-			var para: Vector3 = m.jogador.position - rig.position
+			var para: Vector3 = _pos_alvo() - rig.position
 			para.y = 0.0
 			if para.length() <= at["alcance"] + 0.2 and (para.length() < 0.4 or frente.dot(para.normalized()) >= at.get("arco", 0.35)):
 				var res := _acertar(e, at)
@@ -940,19 +1021,16 @@ func _impacto(e: Dictionary) -> void:
 		"corpo_area":
 			var centro: Vector3 = rig.position + frente * at["frente"]
 			centro.y = 0.0
-			if _dist_jogador(centro) <= at["raio"]:
-				_acertar(e, at)
+			_acertar_area(e, at, centro)
 			_onda(centro, at)
 		"area_proprio":
 			var centro := Vector3(rig.position.x, 0, rig.position.z)
-			if _dist_jogador(centro) <= at["raio"]:
-				_acertar(e, at)
+			_acertar_area(e, at, centro)
 			_onda(centro, at)
 			Som.tocar("nova_gelo", centro, 0.0)
 		"area_alvo":
 			for alvo: Vector3 in e["alvos"]:
-				if _dist_jogador(alvo) <= at["raio"]:
-					_acertar(e, at)
+				_acertar_area(e, at, alvo)
 				_onda(alvo, at)
 			for q in e.get("rochas", []):
 				if is_instance_valid(q):
@@ -1006,14 +1084,14 @@ func _acertar(e: Dictionary, at: Dictionary) -> String:
 	}
 	if e.get("afixo", "") == "gelido":
 		g["lento"] = maxf(g["lento"], 1.6)
-	var r: String = m.receber_golpe(g)
-	if r == "acertou" and at["tipo"] in ["corpo", "corpo_area"] and randf() < 0.6:
-		var arm: Vector3 = m.armadilhas.perigosa_perto(m.jogador.position, 2.6)
+	var r: String = _golpe_id(_alvo_id, g)
+	if r == "acertou" and _alvo_id == 0 and at["tipo"] in ["corpo", "corpo_area"] and randf() < 0.6:
+		var arm: Vector3 = m.armadilhas.perigosa_perto(_pos_alvo(), 2.6)
 		if arm != Vector3.INF:
-			var rumo: Vector3 = arm - m.jogador.position
+			var rumo: Vector3 = arm - _pos_alvo()
 			rumo.y = 0.0
 			m._andar(rumo.normalized() * minf(1.2, rumo.length()))
-			m.flutuante(m.jogador.position + Vector3(0, 2.0, 0), "empurrado!", Color(1, 0.5, 0.3))
+			m.flutuante(_pos_alvo() + Vector3(0, 2.0, 0), "empurrado!", Color(1, 0.5, 0.3))
 	if r == "aparado":
 		foi_aparado(e, g["dano"])
 	elif r == "acertou" and e.get("afixo", "") == "vampirico" and m.sala.inimigos.has(e):
@@ -1065,7 +1143,7 @@ func golpe_do_jogador(e: Dictionary, dano: int, postura_mult: float, pesado: boo
 		return "imune"
 	if e["estado_ia"] != "combate":
 		alertar(e)
-	var para: Vector3 = m.jogador.position - rig.position
+	var para: Vector3 = _pos_alvo() - rig.position
 	para.y = 0.0
 	var frente := Vector3(sin(rig.rotation.y), 0, cos(rig.rotation.y))
 	var de_frente := para.length() < 0.3 or frente.dot(para.normalized()) > 0.3
@@ -1163,12 +1241,12 @@ func _sumir(e: Dictionary) -> void:
 		if not m.sala.inimigos.has(e):
 			return
 		rig.visible = false
-		var frente: Vector3 = m._frente()
-		var destino: Vector3 = m.jogador.position - frente * 1.4
+		var frente: Vector3 = m.coop.frente_de(_alvo_id) if m.coop else m._frente()
+		var destino: Vector3 = _pos_alvo() - frente * 1.4
 		destino.y = rig.position.y
 		var flutua := rig.locomocao == RigVoxel.Locomocao.FLUTUANTE
 		if not m.sala.pode_andar(destino, 0.4, flutua):
-			destino = m.jogador.position + Vector3(frente.z, 0, -frente.x) * 1.4
+			destino = _pos_alvo() + Vector3(frente.z, 0, -frente.x) * 1.4
 			destino.y = rig.position.y
 		if m.sala.pode_andar(destino, 0.4, flutua):
 			rig.position = destino)
@@ -1177,7 +1255,7 @@ func _sumir(e: Dictionary) -> void:
 		if not m.sala.inimigos.has(e):
 			return
 		rig.visible = true
-		var para: Vector3 = m.jogador.position - rig.position
+		var para: Vector3 = _pos_alvo() - rig.position
 		rig.rotation.y = atan2(para.x, para.z)
 		Som.tocar("teleporte", rig.position, -4.0, 1.3)
 		m._explosao(rig.position + Vector3(0, 0.8, 0), ["abismo"], 0.6))
@@ -1205,11 +1283,11 @@ func _disparar(e: Dictionary, at: Dictionary, desvio: float) -> void:
 	var foco := rig.no_parte("foco")
 	if foco:
 		origem = foco.global_position
-	var alvo: Vector3 = m.jogador.position + Vector3(0, 0.8, 0)
+	var alvo: Vector3 = _pos_alvo() + Vector3(0, 0.8, 0)
 	# antecipa: mira onde você vai estar (com um pouco de erro)
 	var precisao: float = 0.55 + 0.08 * (m.sala.def.get("andar", 1) - 1)
 	var tempo_voo: float = (alvo - origem).length() / maxf(1.0, at["vel"])
-	alvo += m._vel * tempo_voo * minf(1.0, precisao) * randf_range(0.6, 1.1)
+	alvo += (m.coop.vel_de(_alvo_id) if m.coop else m._vel) * tempo_voo * minf(1.0, precisao) * randf_range(0.6, 1.1)
 	var dir := (alvo - origem)
 	dir.y = 0.0
 	dir = dir.normalized().rotated(Vector3.UP, desvio)
@@ -1258,6 +1336,8 @@ func _disparar(e: Dictionary, at: Dictionary, desvio: float) -> void:
 		"elemento": el, "lento": at.get("lento", 0.0), "perigo": at.get("perigo", false),
 		"teleguiado": at.get("teleguiado", 0.0), "vida": 4.5, "refletido": false, "efeitos": at.get("efeitos", {}), "raio": 0.45 * maxf(1.0, tam * 0.8),
 	})
+	if m.coop and m.coop.host():
+		projeteis.back()["rid"] = m.coop.enviar_projetil(projeteis.back(), origem, tam)
 	Som.tocar("projetil_" + (el if el in ["fogo", "gelo"] else "lanca"), origem, -3.0)
 
 
@@ -1271,7 +1351,7 @@ func _projeteis(delta: float) -> void:
 		var vel: Vector3 = p["vel"]
 		if p["teleguiado"] > 0.0 and not p["refletido"]:
 			p["teleguiado"] -= delta
-			var para: Vector3 = m.jogador.position + Vector3(0, 0.8, 0) - no.global_position
+			var para: Vector3 = _pos_alvo() + Vector3(0, 0.8, 0) - no.global_position
 			para.y = 0.0
 			vel = vel.slerp(para.normalized() * vel.length(), minf(1.0, delta * 2.2))
 			p["vel"] = vel
@@ -1288,12 +1368,13 @@ func _projeteis(delta: float) -> void:
 					_estourar(p)
 					break
 			continue
-		if _dist_jogador(chao) < p["raio"]:
+		var quem := _quem_em(chao, p["raio"])
+		if quem >= 0:
 			var g := {
 				"dano": p["dano"], "perigo": p["perigo"], "origem": pos - vel.normalized(), "dono": p["dono"],
 				"tipo": "projetil", "elemento": p["elemento"], "lento": p["lento"], "efeitos": p.get("efeitos", {}),
 			}
-			var r: String = m.receber_golpe(g)
+			var r: String = _golpe_id(quem, g)
 			match r:
 				"aparado":
 					# devolve o projétil para quem atirou
@@ -1315,6 +1396,8 @@ func _projeteis(delta: float) -> void:
 func _estourar(p: Dictionary) -> void:
 	var no: Node3D = p["no"]
 	projeteis.erase(p)
+	if p.has("rid") and m.coop and m.coop.host():
+		m.coop.fim_projetil(p["rid"])
 	if not is_instance_valid(no):
 		return
 	var pos := no.global_position
@@ -1375,6 +1458,8 @@ func _marca_chao(pos: Vector3, raio: float, tempo: float, perigo: bool) -> Node3
 	var tw := disco.create_tween()
 	tw.tween_property(disco, "scale", Vector3.ONE, maxf(0.05, tempo))
 	_marcas.append(no)
+	if m.coop and m.coop.host():
+		m.coop.enviar_marca(false, pos, raio, 0.0, tempo, perigo)
 	return no
 
 
@@ -1404,6 +1489,8 @@ func _marca_linha(pos: Vector3, dir: Vector3, comp: float, tempo: float, perigo:
 	tw.tween_property(cheia, "scale", Vector3.ONE, maxf(0.05, tempo))
 	tw.parallel().tween_property(cheia, "position", Vector3(0, 0, comp * 0.5), maxf(0.05, tempo))
 	_marcas.append(no)
+	if m.coop and m.coop.host():
+		m.coop.enviar_marca(true, pos, dir, comp, tempo, perigo)
 	return no
 
 
@@ -1479,6 +1566,8 @@ func _meteoro_caindo(e: Dictionary) -> void:
 
 ## Onda de choque visual de uma área (poeira, elemento, tremor).
 func _onda(centro: Vector3, at: Dictionary) -> void:
+	if m.coop and m.coop.host():
+		m.coop.enviar_onda(centro, at)
 	var el: String = at.get("elemento", "")
 	if el in Bolsa.ELEMENTOS:
 		m._explosao(centro + Vector3(0, 0.3, 0), [el], 1.0 + at["raio"] * 0.3)
@@ -1497,7 +1586,7 @@ func _virar(e: Dictionary, dir: Vector3, vel_ang: float, delta: float) -> void:
 
 
 func _dist_jogador(p: Vector3) -> float:
-	return Vector2(m.jogador.position.x - p.x, m.jogador.position.z - p.z).length()
+	return Vector2(_pos_alvo().x - p.x, _pos_alvo().z - p.z).length()
 
 
 ## Move na direção dada; bloqueado, segue um caminho da grade até o jogador.
@@ -1523,7 +1612,7 @@ func _mover(e: Dictionary, dir: Vector3, passo: float, delta: float, perseguir: 
 	e["t_caminho"] = e.get("t_caminho", 0.0) - delta
 	if e["t_caminho"] <= 0.0 or not e.has("caminho"):
 		e["t_caminho"] = 0.7
-		e["caminho"] = m.sala.caminho(rig.position, m.jogador.position, 0.4)
+		e["caminho"] = m.sala.caminho(rig.position, _pos_alvo(), 0.4)
 	var cam: PackedVector3Array = e["caminho"]
 	while cam.size() > 1 and Vector2(cam[0].x - rig.position.x, cam[0].z - rig.position.z).length() < 0.3:
 		cam.remove_at(0)

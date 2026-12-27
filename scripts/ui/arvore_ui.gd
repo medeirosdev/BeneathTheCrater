@@ -56,7 +56,7 @@ func _ready() -> void:
 
 func abrir() -> void:
 	visible = true
-	get_tree().paused = true
+	get_tree().paused = not Rede.ativo
 	_sessao.clear()
 	_caminho.clear()
 	_aberta_t = 0.0

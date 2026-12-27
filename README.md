@@ -137,6 +137,25 @@ Gemas são raras: caem em baús, no chão e nos relicários. Ficam na mochila at
 
 Uma gema igual à que já está na arma sobe o nível (até III). Uma gema de outro elemento ocupa um **engaste** livre: armas comuns têm 1, as mais raras chegam a 3.
 
+## Escudos
+
+Os escudos vão na mão livre, num slot próprio do equipamento. Eles servem com arma de uma mão ou com a bolsa. Com arco, besta ou arma de duas mãos, o escudo fica nas costas e não faz nada.
+
+- **Broquel**: aparar fica bem mais fácil (a janela de aparo é maior).
+- **Escudo redondo**: o meio-termo, com bloqueio bom e um pouco de defesa.
+- **Pavês**: bloqueia muito, segura até golpes de perigo pela metade e pesa um pouco no passo.
+
+Com escudo, a guarda cobre um arco maior à frente e gasta menos postura.
+
+## Co-op em rede local (LAN)
+
+De 2 a 4 exploradores na mesma rede. No menu, abra **Co-op em rede (LAN)** e digite seu nome e a arma inicial.
+
+- **Quem hospeda** clica em *Hospedar*. O painel mostra o IP e a porta (7777). Quando todos tiverem entrado, clique em *Começar*; a semente é opcional.
+- **Quem entra** digita o IP do anfitrião e clica em *Entrar*.
+
+O anfitrião controla os inimigos, as salas, a descida e os eventos. Cada um defende e apara do próprio lado, e o loot é individual. Os inimigos ganham vida conforme o número de jogadores e miram o explorador vivo mais próximo. Quem cai volta na mesma sala. No co-op, o jogo não pausa. Se a conexão falhar, libere a porta UDP 7777 no firewall.
+
 ## Itens
 Os itens são gerados combinando mais de 25 bases, 13 materiais, 12 prefixos, 12 sufixos e 5 raridades ([`itens.gd`](scripts/jogo/itens.gd)). Isso dá milhares de itens com nome próprio, como *Machado de Obsidiana Faminto do Explorador*. Há ainda 13 lendários únicos com poderes próprios, por exemplo o *Capacete do Vigia Selado*, que revela o mapa, e o *Medalhão da Segunda Chance*.
 

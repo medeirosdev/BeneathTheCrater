@@ -152,6 +152,10 @@ var isca_t := 0.0
 var _rastro: MeshInstance3D
 var _rastro_pts: Array = []
 var _malha_arma: MeshInstance3D
+var _malha_escudo: MeshInstance3D
+var _escudo_no_braco := false
+## Pose do escudo pendurado no braço (antes de erguer a guarda).
+const ESCUDO_REPOUSO := Vector3(0.13, -0.6, 0.05)
 var _hud_arma_icone: TextureRect
 
 # combate de postura (lidos pelo HUD e pela IA)
@@ -294,6 +298,9 @@ var _neve: CPUParticles3D
 var _nevasca_fx: CPUParticles3D
 var nevasca := false
 var eventos: EventosAndar
+## Co-op em rede local (null no jogo solo).
+var coop: Coop
+var _descida_autorizada := false
 var _clima_t := 120.0
 var _caindo := false
 var _ultima_causa := "o frio"
@@ -373,6 +380,9 @@ func _ready() -> void:
 	_camera.fov = 35.0
 	_camera.far = 120.0
 	add_child(_camera)
+	if Rede.ativo and Rede.em_rede():
+		coop = Coop.new(self)
+		add_child(coop)
 	_novo_andar()
 
 
@@ -512,6 +522,8 @@ func _entrar_sala(id: int, porta: String) -> void:
 	if _perf:
 		print("[perf] montar sala %d (%s): %.1f ms" % [id, def["tipo"], (Time.get_ticks_usec() - t_montar) / 1000.0])
 	aplicar_graficos()
+	if coop:
+		coop.sala_montada()
 	armadilhas.preparar(sala)
 	_aplicar_escuridao()
 	_tempo_na_sala = 0.0
@@ -523,6 +535,12 @@ func _entrar_sala(id: int, porta: String) -> void:
 		pos = sala.ponto_livre()
 	else:
 		pos = sala.pos_entrada(porta)
+	if coop:
+		# cada explorador chega um passo ao lado do outro
+		var lado := Vector3(-pos.z, 0, pos.x).normalized() if pos.length() > 0.1 else Vector3.RIGHT
+		var desvio := lado * 0.8 * float(coop.indice_local() - 0.5 * (Rede.jogadores.size() - 1))
+		if sala.pode_andar(pos + desvio, 0.35):
+			pos += desvio
 	jogador.position = pos + Vector3(0, 0.2, 0)
 	jogador.rotation.y = atan2(-pos.x, -pos.z) if porta != "" else PI * 0.25
 	_posicionar_camera(1.0)
@@ -531,8 +549,9 @@ func _entrar_sala(id: int, porta: String) -> void:
 	_mostrar_titulo(def["titulo"], def["descricao"])
 	Som.centro_goteiras = Vector3.ZERO
 	Som.raio_goteiras = maxf(sala.w, sala.d) * 1.6
-	_talvez_invadir(porta)
-	_patrulha_na_sala()
+	if coop == null or coop.host():
+		_talvez_invadir(porta)
+		_patrulha_na_sala()
 	if sala.escuro:
 		_dica("escuro", "Breu total: só o farol do capacete ilumina para onde você olha. Olhos acesos no escuro = algo te viu.")
 	if not sala.inimigos.is_empty():
@@ -969,6 +988,11 @@ func _ativar_elevador() -> void:
 
 
 func _usar_elevador(destino: int) -> void:
+	if coop and coop.cliente():
+		coop.pedir_sala(destino, "")
+		return
+	if coop:
+		coop.anunciar_sala(destino, "")
 	_transicao = true
 	Som.tocar("descer", null, -4.0, 1.2)
 	var tw := create_tween()
@@ -1158,6 +1182,16 @@ func _ao_narrar_sala(id: int) -> void:
 
 func _atravessar(dir: String) -> void:
 	var destino: int = sala.def["portas"][dir]
+	if coop and coop.cliente():
+		coop.pedir_sala(destino, GeradorAndar.OPOSTA[dir])
+		return
+	ir_para_sala(destino, GeradorAndar.OPOSTA[dir], dir)
+
+
+## Vai para outra sala (no co-op, o anfitrião leva o grupo inteiro).
+func ir_para_sala(destino: int, porta: String, dir := "") -> void:
+	if coop and coop.host():
+		coop.anunciar_sala(destino, porta)
 	_alvo_porta = ""
 	_caminho.clear()
 	if _auto:
@@ -1167,12 +1201,18 @@ func _atravessar(dir: String) -> void:
 	Som.tocar("porta", null, -6.0)
 	var tw := create_tween()
 	tw.tween_property(_fade, "color:a", 1.0, 0.22)
-	tw.tween_callback(func(): _entrar_sala(destino, GeradorAndar.OPOSTA[dir]))
+	tw.tween_callback(func(): _entrar_sala(destino, porta))
 	tw.tween_property(_fade, "color:a", 0.0, 0.3)
 	tw.tween_callback(func(): _transicao = false)
 
 
 func _descer() -> void:
+	if coop and coop.cliente() and not _descida_autorizada:
+		coop.pedir_descer()
+		return
+	_descida_autorizada = false
+	if coop and coop.host():
+		coop.anunciar_descida()
 	_transicao = true
 	Som.tocar("descer", null, -2.0)
 	var tw := create_tween()
@@ -1218,7 +1258,7 @@ func _processar(delta: float) -> void:
 	_processar_buffs(delta)
 	_processar_folego(delta)
 	_processar_fogueira(delta)
-	var livre := not _transicao and not _morto and not _inv_aberto and not _loja_aberta
+	var livre := not _transicao and not _morto and not _inv_aberto and not _loja_aberta and not (coop and _ui_cheia())
 	if livre:
 		_segurar_clique(delta)
 		_mover_jogador(delta)
@@ -1234,15 +1274,21 @@ func _processar(delta: float) -> void:
 		jogador.velocidade = 1.0
 	if not _transicao:
 		_atualizar_tiros(delta)
+	if coop:
+		coop.processar(delta)
 	if _tempo_na_sala > 0.8:
-		ia.processar(delta)
+		if coop == null or coop.host():
+			ia.processar(delta)
 		armadilhas.processar(delta)
 	_observar_estilo()
 	if not _morto and not _transicao and sala:
-		_gelo(delta)
+		if coop == null:
+			_gelo(delta)
 		_clima(delta)
 		_olhos_no_escuro()
-		_patrulhas(delta)
+		if coop == null or coop.host():
+			_patrulhas(delta)
+	_orientar_escudo()
 	if _hud_ajuda:
 		_ajuda_t -= delta
 		_hud_ajuda.modulate.a = clampf(_ajuda_t / 2.0, 0.0, 1.0) if _captura.is_empty() else 1.0
@@ -1306,6 +1352,18 @@ func _processar(delta: float) -> void:
 				Itens.fundir(bolsa.equipado["bolso"], Itens.gema("fogo", 1))
 				vida = 3
 				_sentar(jogador.position + Vector3(0.8, 0, 0.8))
+			"escudo":
+				var rng_e := RandomNumberGenerator.new()
+				rng_e.seed = 3
+				bolsa.equipado["bolso"] = Itens.gerar(rng_e, 2, 1, "espada")
+				bolsa.equipado["escudo"] = Itens.gerar(rng_e, 3, 2, "escudo_redondo")
+				bolsa.guardar_estoque(Itens.gerar(rng_e, 3, 2, "pavese"))
+				bolsa.guardar_estoque(Itens.gerar(rng_e, 3, 2, "broquel"))
+				arma_ativa = true
+				_atualizar_bolsa()
+				_guardando = true
+				if OS.get_cmdline_user_args().has("--inv=1"):
+					_alternar_inventario()
 			"corrompido":
 				pass
 			"arco":
@@ -1369,6 +1427,9 @@ func _processar(delta: float) -> void:
 func _exit_tree() -> void:
 	PreAquecer.esperar()
 	Engine.time_scale = 1.0
+	get_tree().paused = false
+	if coop:
+		Rede.sair()
 
 
 ## Qualidade gráfica (menu de pausa): névoa, SSAO, antisserrilhado, sombras.
@@ -1982,6 +2043,8 @@ func _desejo_bot() -> Dictionary:
 		var quer := false
 		if Itens.categoria(it) == "consumivel":
 			quer = bolsa.cinto.size() < Bolsa.CINTO or bolsa.cinto.any(func(c): return c["base"] == it["base"])
+		elif Itens.categoria(it) == "gema":
+			quer = not bolsa.estoque_cheio()
 		elif Bolsa.vai_dentro(it):
 			quer = not bolsa.cheia()
 		else:
@@ -2088,6 +2151,35 @@ func _usando_arma() -> bool:
 	return not _arma().is_empty() and (arma_ativa or not jogador.bolsa_na_mao)
 
 
+func _escudo() -> Dictionary:
+	return bolsa.equipado.get("escudo", {})
+
+
+## O escudo só vale com uma mão livre: nada de arco, besta ou arma de duas mãos.
+func _escudo_ativo() -> bool:
+	if _escudo().is_empty():
+		return false
+	if _usando_arma():
+		return not _duas_maos() and _arma().get("base", "") not in ["arco", "besta"]
+	return true
+
+
+func _escudo_stat(nome: String) -> float:
+	return _escudo()["stats"].get(nome, 0.0) if _escudo_ativo() else 0.0
+
+
+## Inclina o escudo: pendurado no braço ou erguido de frente na guarda.
+func _orientar_escudo() -> void:
+	if not _escudo_no_braco or not is_instance_valid(_malha_escudo):
+		return
+	var k: float = jogador._suave_guarda
+	var repouso := Basis(Vector3.UP, PI * 0.5)
+	var pai := _malha_escudo.get_parent() as Node3D
+	var guarda := (pai.global_basis.orthonormalized().inverse() * jogador.global_basis.orthonormalized())
+	_malha_escudo.basis = Basis(repouso.get_rotation_quaternion().slerp(guarda.get_rotation_quaternion(), k))
+	_malha_escudo.position = ESCUDO_REPOUSO.lerp(ESCUDO_REPOUSO + Vector3(-0.05, 0.08, 0.12), k)
+
+
 func _duas_maos() -> bool:
 	if not _usando_arma():
 		return false
@@ -2097,6 +2189,8 @@ func _duas_maos() -> bool:
 
 ## Cria um inimigo no meio da luta (chefe chamando ajuda, reforços, mímico).
 func invocar(nome: String, perto: Vector3, alerta := true) -> Dictionary:
+	if coop and coop.cliente():
+		return coop.pedir_invocar(nome, perto)
 	var rig := ModelosVoxel.rig(nome)
 	var flutua := rig.locomocao == RigVoxel.Locomocao.FLUTUANTE
 	var pos := perto
@@ -2565,7 +2659,7 @@ func _guarda_apertar() -> void:
 	var spam := _tempo - _ultimo_aperto_guarda < 0.45
 	_ultimo_aperto_guarda = _tempo
 	_aparar_t = _tempo
-	_janela = (JANELA_APARAR_SPAM if spam else JANELA_APARAR) + _passiva("aparar")
+	_janela = ((JANELA_APARAR_SPAM if spam else JANELA_APARAR) + _passiva("aparar")) * (1.0 + minf(1.0, _escudo_stat("aparo")))
 	Som.tocar("guarda", jogador.position, -12.0)
 
 
@@ -2583,8 +2677,27 @@ func receber_golpe(g: Dictionary) -> String:
 	var para: Vector3 = g["origem"] - jogador.position
 	para.y = 0.0
 	var dir := para.normalized() if para.length() > 0.05 else _frente()
-	var de_frente := _frente().dot(dir) > 0.1
+	var escudo := _escudo_ativo()
+	# com escudo a guarda cobre quase meia volta
+	var de_frente := _frente().dot(dir) > (-0.15 if escudo else 0.1)
 	var ponto := jogador.position + dir * 0.55 + Vector3(0, 0.9, 0)
+	var bloqueio := minf(0.85, _escudo_stat("bloqueio"))
+	if g["perigo"] and escudo and _guardando and de_frente and _pode_guardar() \
+			and Itens.BASES[_escudo()["base"]].get("bloqueia_perigo", false):
+		# o pavês segura até golpe vermelho: metade do dano passa
+		var meio := maxi(1, ceili(g["dano"] * 0.5))
+		vida = maxi(1, vida - meio)
+		flutuante(jogador.position + Vector3(0, 2.0, 0), str(meio), Color("#ff8a6a"))
+		postura += g["dano"] * 12.0 * (1.0 - bloqueio)
+		_t_postura = 0.0
+		Som.tocar("bloqueio", ponto, 0.0, 0.7)
+		_faiscas(ponto, 1.0)
+		_andar(-dir * 0.4)
+		_tremor = maxf(_tremor, 0.45)
+		_atualizar_vida()
+		if postura >= 100.0:
+			_quebrar_guarda()
+		return "bloqueado"
 	if not g["perigo"] and de_frente and _pode_guardar() and (_guardando or _tempo - _aparar_t <= _janela):
 		if _tempo - _aparar_t <= _janela:
 			postura = minf(100.0, postura + 3.0)
@@ -2596,11 +2709,11 @@ func receber_golpe(g: Dictionary) -> String:
 			_tremor = maxf(_tremor, 0.35)
 			_dica("aparar_ok", "Aparou! Cada golpe aparado enche a postura do inimigo. Encha tudo e golpeie: golpe fatal.")
 			return "aparado"
-		postura += g["dano"] * 12.0 * (1.0 + _passiva("bloqueio_custo"))
+		postura += g["dano"] * 12.0 * (1.0 + _passiva("bloqueio_custo")) * (1.0 - bloqueio)
 		_t_postura = 0.0
-		Som.tocar("bloqueio", ponto, -2.0)
+		Som.tocar("bloqueio", ponto, -2.0, 0.8 if escudo else 1.0)
 		_faiscas(ponto, 0.6)
-		_andar(-dir * 0.25)
+		_andar(-dir * (0.12 if escudo else 0.25))
 		_tremor = maxf(_tremor, 0.25)
 		if postura >= 100.0:
 			_quebrar_guarda()
@@ -2817,6 +2930,11 @@ func _golpe_fatal(e: Dictionary) -> void:
 	_explosao(rig.position + Vector3(0, 0.8, 0), els if not els.is_empty() else ["fogo"], 1.6)
 	_faiscas(rig.position + Vector3(0, 1.0, 0), 2.0, Color(1.0, 0.15, 0.1))
 	_avisar_item("GOLPE FURTIVO" if furtivo else "GOLPE FATAL")
+	if coop and coop.cliente():
+		coop.fatal_remoto(e)
+		if _passiva("fatal_cura") > 0.0:
+			_curar(int(_passiva("fatal_cura")))
+		return
 	var dano := ia.dano_fatal(e)
 	e["hp"] -= dano
 	if _auto:
@@ -3941,74 +4059,113 @@ func _elementos_atuais() -> Array:
 ## Dano + efeitos dos elementos. `direto` = acertado pelo golpe (falso = pego
 ## pela onda do meteoro). Devolve falso se o inimigo bloqueou/aparou.
 func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mult := 1.0, pesado := false) -> bool:
-	var rig: RigVoxel = e["rig"]
-	e["_atingido_em"] = _tempo
-	# gemas fundidas na arma da mão
+	# o que vem do atacante (bolsa, gemas, buffs) é calculado aqui, por quem golpeia
 	var gem := {}
 	if direto and _usando_arma():
 		for g: Dictionary in _arma().get("gemas", []):
 			gem[g["el"]] = g["nivel"]
+	var pm := postura_mult * (1.0 + _passiva("postura_pct")) * (1.5 if _buffs.has("amolar") else 1.0)
 	if gem.has("agua"):
-		postura_mult *= 1.0 + 0.2 * gem["agua"]
-	var critico_arcano: bool = gem.has("arcano") and randf() < 0.12 * gem["arcano"]
-	if critico_arcano:
+		pm *= 1.0 + 0.2 * gem["agua"]
+	var critico: bool = gem.has("arcano") and randf() < 0.12 * gem["arcano"]
+	if critico:
 		dano *= 2
-	var r := ia.golpe_do_jogador(e, dano, postura_mult * (1.0 + _passiva("postura_pct")) * (1.5 if _buffs.has("amolar") else 1.0), pesado)
+	if _combo_ativo("fogo", "gelo") and not jogador.bolsa_na_mao:
+		dano += 1
+	var ex := {
+		"gem": gem, "crit": critico, "kb": 0.2 * _nivel("meteoro"),
+		"fogo": _nivel("fogo") if direto or _combo_ativo("fogo", "meteoro") else 0,
+		"gelo": _nivel("gelo") if direto or _combo_ativo("gelo", "meteoro") else 0,
+	}
+	if coop and coop.cliente():
+		# co-op: quem decide é o anfitrião; aqui só o retorno imediato
+		coop.ferir_remoto(e, direcao, dano, direto, pm, pesado, ex)
+		var rig_c: RigVoxel = e["rig"]
+		flutuante(rig_c.position + Vector3(randf_range(-0.25, 0.25), 1.9, 0), str(dano), Color("#fff1d6") if not pesado else Color("#ffc64a"))
+		_tremor = maxf(_tremor, 0.4)
+		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
+			_curar(1)
+		return true
+	var r := aplicar_ferida(e, direcao, dano, direto, pm, pesado, ex, 0)
+	if r == "ok":
+		_tremor = maxf(_tremor, 0.4)
+		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
+			_curar(1)
+		return true
+	resultado_golpe(r)
+	return false
+
+
+## O inimigo reagiu a um golpe meu (local ou vindo do anfitrião).
+func resultado_golpe(r: String) -> void:
+	match r:
+		"bloqueado":
+			_tremor = maxf(_tremor, 0.25)
+		"aparado":
+			_recuar_aparado()
+			_avisar_item("Aparado!")
+
+
+## Aplica um golpe já calculado no inimigo (quem = 0: eu; senão o id do
+## jogador da rede que golpeou). Devolve "ok", "bloqueado", "aparado"...
+func aplicar_ferida(e: Dictionary, direcao: Vector3, dano: int, direto: bool, pm: float, pesado: bool, ex: Dictionary, quem: int) -> String:
+	if not sala.inimigos.has(e):
+		return "esquivou"
+	var rig: RigVoxel = e["rig"]
+	e["_atingido_em"] = _tempo
+	ia.mirar_id(quem)
+	var r := ia.golpe_do_jogador(e, dano, pm, pesado)
 	var ponto := rig.position + Vector3(0, 0.9, 0) - direcao * 0.3
-	if r == "bloqueado":
-		Som.tocar("bloqueio", ponto, -2.0)
-		_faiscas(ponto, 0.7)
-		_tremor = maxf(_tremor, 0.25)
-		return false
-	if r == "aparado":
-		Som.tocar("aparar", ponto, 0.0)
-		_faiscas(ponto, 1.2)
-		_recuar_aparado()
-		_avisar_item("Aparado!")
-		return false
-	if r == "imune":
-		Som.tocar("bloqueio", ponto, -4.0, 0.6)
-		_faiscas(ponto, 0.5)
-		return false
-	if r == "esquivou":
-		Som.tocar("esquiva", ponto, -6.0)
-		flutuante(ponto + Vector3(0, 0.8, 0), "esquivou", Color("#d7a6ff"))
-		return false
-	_tremor = maxf(_tremor, 0.4)
-	var dist_kb := (0.5 if pesado else 0.28) * (1.0 if e["perfil"].get("leve", false) else 0.45) + 0.2 * _nivel("meteoro")
+	match r:
+		"bloqueado":
+			Som.tocar("bloqueio", ponto, -2.0)
+			_faiscas(ponto, 0.7)
+			return r
+		"aparado":
+			Som.tocar("aparar", ponto, 0.0)
+			_faiscas(ponto, 1.2)
+			return r
+		"imune":
+			Som.tocar("bloqueio", ponto, -4.0, 0.6)
+			_faiscas(ponto, 0.5)
+			return r
+		"esquivou":
+			Som.tocar("esquiva", ponto, -6.0)
+			flutuante(ponto + Vector3(0, 0.8, 0), "esquivou", Color("#d7a6ff"))
+			return r
+	var dist_kb: float = (0.5 if pesado else 0.28) * (1.0 if e["perfil"].get("leve", false) else 0.45) + float(ex.get("kb", 0.0))
 	if e.get("chefe", false):
 		dist_kb *= 0.3
 	var dir_kb := Vector3(direcao.x, 0, direcao.z).normalized()
 	e["kb"] = dir_kb * sqrt(dist_kb * 2.0 * IAInimigos.FREIO_KB)
-	var fogo := _nivel("fogo")
-	var gelo := _nivel("gelo")
-	var queima := fogo > 0 and (direto or _combo_ativo("fogo", "meteoro"))
-	var congela := gelo > 0 and (direto or _combo_ativo("gelo", "meteoro"))
-	if queima:
+	var fogo: int = ex.get("fogo", 0)
+	var gelo: int = ex.get("gelo", 0)
+	if fogo > 0:
 		e["queima"] = 2.5 + 0.5 * fogo
 		e["queima_dps"] = 0.45 + 0.35 * fogo
-	if congela:
+	if gelo > 0:
 		e["gelo"] = 2.0 + 0.6 * gelo
 		e["gelo_nivel"] = gelo
-	if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
-		_curar(1)
+	var gem: Dictionary = ex.get("gem", {})
 	if not gem.is_empty():
-		_efeitos_gemas(e, gem, dano, critico_arcano)
-	if _combo_ativo("fogo", "gelo") and not jogador.bolsa_na_mao:
-		dano += 1
-	var alt := 2.6 if e.get("grupo", "") == "Golens" else 1.9
-	flutuante(rig.position + Vector3(randf_range(-0.25, 0.25), alt, 0), str(dano), Color("#fff1d6") if not pesado else Color("#ffc64a"))
+		_efeitos_gemas(e, gem, dano, ex.get("crit", false), quem)
+	if quem != 0:
+		var alt0 := 2.6 if e.get("grupo", "") == "Golens" else 1.9
+		flutuante(rig.position + Vector3(randf_range(-0.25, 0.25), alt0, 0), str(dano), Rede.cor_de(quem).lightened(0.4))
+	else:
+		var alt := 2.6 if e.get("grupo", "") == "Golens" else 1.9
+		flutuante(rig.position + Vector3(randf_range(-0.25, 0.25), alt, 0), str(dano), Color("#fff1d6") if not pesado else Color("#ffc64a"))
 	# morreu de vida cheia num golpe só = aniquilado; senão arranca um pedaço
 	e["_um_golpe"] = direto and e["hp"] >= e["hp_max"] and dano >= e["hp"]
 	e["_dir_golpe"] = dir_kb
 	if dano < e["hp"]:
 		_arrancar(e, dir_kb, dano, pesado)
 	_dano_inimigo(e, dano)
-	return true
+	return "ok"
 
 
 ## Efeitos das gemas da arma num golpe que acertou.
-func _efeitos_gemas(e: Dictionary, gem: Dictionary, dano: int, critico: bool) -> void:
+func _efeitos_gemas(e: Dictionary, gem: Dictionary, dano: int, critico: bool, quem := 0) -> void:
 	var rig: RigVoxel = e["rig"]
 	var ponto := rig.position + Vector3(0, 1.0, 0)
 	if gem.has("fogo"):
@@ -4022,9 +4179,12 @@ func _efeitos_gemas(e: Dictionary, gem: Dictionary, dano: int, critico: bool) ->
 		e["gelo_nivel"] = maxi(e.get("gelo_nivel", 0), 1)
 		_explosao_leve(ponto, "agua", 0.6)
 	if gem.has("antivida") and randf() < 0.2 * gem["antivida"]:
-		_curar(1)
 		_explosao_leve(ponto, "antivida", 0.6)
-		flutuante(jogador.position + Vector3(0, 2.0, 0), "+1", Color("#7aff9a"))
+		if quem == 0:
+			_curar(1)
+			flutuante(jogador.position + Vector3(0, 2.0, 0), "+1", Color("#7aff9a"))
+		elif coop:
+			coop.curar(quem, 1)
 	if critico:
 		flutuante(ponto + Vector3(0, 1.3, 0), "ARCANO!", Itens.GEMAS["arcano"]["cor"])
 		_explosao_leve(ponto, "arcano", 1.0)
@@ -4095,21 +4255,33 @@ func _arco_eletrico(de: Vector3, ate: Vector3) -> void:
 func _dano_inimigo(e: Dictionary, dano: int) -> void:
 	if not sala.inimigos.has(e):
 		return
+	if coop and coop.cliente():
+		coop.dano_remoto(e, dano)
+		return
 	e["hp"] -= dano
 	if e["hp"] <= 0:
 		_matar(e)
 
 
-func _matar(e: Dictionary) -> void:
+## Cliente do co-op: o anfitrião avisou que este inimigo morreu.
+func matar_copia(e: Dictionary) -> void:
+	if sala.inimigos.has(e):
+		_matar(e, true)
+
+
+func _matar(e: Dictionary, copia := false) -> void:
 	var rig: RigVoxel = e["rig"]
+	if coop and coop.host():
+		coop.enviar_morte(e)
 	if e.get("_um_golpe", false):
 		_aniquilar(e)
-	ia._cancelar(e)
-	ia.ao_morrer(e)
-	if e.get("invasor", false):
-		_invasor_morreu(e)
-	if e.has("patrulha"):
-		(e["patrulha"]["nomes"] as Array).erase(e["nome"])
+	if not copia:
+		ia._cancelar(e)
+		ia.ao_morrer(e)
+		if e.get("invasor", false):
+			_invasor_morreu(e)
+		if e.has("patrulha"):
+			(e["patrulha"]["nomes"] as Array).erase(e["nome"])
 	if e.has("espolio"):
 		var rng_m := RandomNumberGenerator.new()
 		rng_m.randomize()
@@ -4316,7 +4488,13 @@ func _morrer() -> void:
 	postura = 0.0
 	cambaleio = 0.0
 	_morto = false
-	_entrar_sala(andar["inicio"], "")
+	if coop:
+		# no co-op o grupo segue junto: o novo explorador desce pela corda aqui mesmo
+		jogador.position = sala.ponto_livre() + Vector3(0, 0.2, 0)
+		_posicionar_camera(1.0)
+		_atualizar_vida()
+	else:
+		_entrar_sala(andar["inicio"], "")
 	create_tween().tween_property(_fade, "color:a", 0.0, 0.8)
 
 
@@ -4707,8 +4885,8 @@ func _negociar() -> void:
 
 # --- Inventário (Tab) -----------------------------------------------------------
 
-const SLOTS := ["bolsa", "capacete", "amuleto", "bolso"]
-const NOMES_SLOT := {"bolsa": "Bolsa", "capacete": "Cabeça", "amuleto": "Pescoço", "bolso": "Mão"}
+const SLOTS := ["bolsa", "capacete", "amuleto", "bolso", "escudo"]
+const NOMES_SLOT := {"bolsa": "Bolsa", "capacete": "Cabeça", "amuleto": "Pescoço", "bolso": "Mão", "escudo": "Escudo"}
 
 
 func _alternar_inventario() -> void:
@@ -4757,7 +4935,7 @@ func _desenhar_inventario() -> void:
 	if bolsa.itens.is_empty():
 		titulo_dentro = "DENTRO DA BOLSA  0/%d  ·  vazia: o golpe é só peso" % bolsa.capacidade()
 	_painel.montar("Inventário", "", [
-		{"titulo": "EQUIPADO", "itens": equip, "rotulos": rotulos, "colunas": 4},
+		{"titulo": "EQUIPADO", "itens": equip, "rotulos": rotulos, "colunas": 5},
 		{"titulo": titulo_dentro, "itens": dentro, "colunas": 7, "vagas": bolsa.capacidade()},
 		{"titulo": "MOCHILA  %d/%d  ·  reserva (gemas, armas e equipamentos extras)" % [bolsa.estoque.size(), Bolsa.ESTOQUE], "itens": bolsa.estoque.duplicate(), "colunas": 7, "vagas": Bolsa.ESTOQUE},
 	], rodape)
@@ -4998,6 +5176,12 @@ func _atualizar_equipamento() -> void:
 	if not bolso.is_empty():
 		_malha_arma = ModelosItens.prender(jogador, bolso, _usando_arma())
 		_visuais_equip.append(_malha_arma)
+	_malha_escudo = null
+	_escudo_no_braco = false
+	if not _escudo().is_empty():
+		_escudo_no_braco = _escudo_ativo()
+		_malha_escudo = ModelosItens.prender_escudo(jogador, _escudo(), _escudo_no_braco)
+		_visuais_equip.append(_malha_escudo)
 	var amu: Dictionary = bolsa.equipado["amuleto"]
 	if not amu.is_empty():
 		var mi := MeshInstance3D.new()
@@ -5422,8 +5606,15 @@ func _criar_ambiente() -> void:
 
 # --- Entrada ------------------------------------------------------------------
 
+## Pausa, mapa ou árvore abertos (no co-op o mundo não para).
+func _ui_cheia() -> bool:
+	return _pausa.visible or _mapa.visible or _arvore_ui.visible
+
+
 func _unhandled_input(evento: InputEvent) -> void:
 	if "--write-movie" in OS.get_cmdline_args():
+		return
+	if coop and _ui_cheia():
 		return
 	if evento is InputEventMouseButton:
 		var mb := evento as InputEventMouseButton
@@ -5513,7 +5704,7 @@ func _unhandled_input(evento: InputEvent) -> void:
 
 ## Nova expedição: seed nova, andar 1, bolsa vazia.
 func _nova_seed() -> void:
-	if _transicao or _morto:
+	if _transicao or _morto or coop:
 		return
 	_seed = randi() % 1000000
 	_numero = 1

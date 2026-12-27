@@ -37,7 +37,7 @@ var cinto: Array[Dictionary] = []
 ## Stats somados da árvore passiva do explorador (entram em stat()).
 var passivas: Dictionary = {}
 ## "bolso" é a arma na MÃO (nome antigo mantido nos dados).
-var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial()}
+var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial(), "escudo": {}}
 
 
 func capacidade() -> int:
@@ -132,7 +132,7 @@ func transferir(item: Dictionary) -> String:
 
 ## Organiza bolsa e mochila: por categoria, depois raridade e força.
 func organizar() -> void:
-	var ordem := {"arma": 0, "essencia": 1, "gema": 2, "bolsa": 3, "capacete": 4, "amuleto": 5}
+	var ordem := {"arma": 0, "escudo": 1, "essencia": 2, "gema": 3, "bolsa": 4, "capacete": 5, "amuleto": 6}
 	var cmp := func(a: Dictionary, b: Dictionary) -> bool:
 		var ca: int = ordem.get(Itens.categoria(a), 9)
 		var cb: int = ordem.get(Itens.categoria(b), 9)
@@ -168,7 +168,7 @@ func esvaziar() -> Array[Dictionary]:
 				and not (slot == "bolso" and it["material"] == "ferro_velho" and it["raridade"] == 0 and it["base"] == Itens.base_inicial):
 			tudo.append(it)
 	itens.clear()
-	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial()}
+	equipado = {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial(), "escudo": {}}
 	return tudo
 
 

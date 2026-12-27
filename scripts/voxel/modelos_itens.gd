@@ -65,6 +65,24 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 	return mi
 
 
+## Escudo no braço esquerdo (de lado, pronto para erguer) ou nas costas
+## quando a outra mão está ocupada (arco, besta, duas mãos).
+static func prender_escudo(rig: RigVoxel, item: Dictionary, no_braco: bool) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = malha(item)
+	if no_braco and rig.no_parte("braco_e"):
+		mi.rotation = Vector3(0, PI * 0.5, 0)
+		mi.position = Vector3(0.13, -0.6, 0.05)
+		mi.scale = Vector3.ONE * 0.9
+		rig.no_parte("braco_e").add_child(mi)
+	else:
+		mi.rotation = Vector3(0, PI, 0.12)
+		mi.position = Vector3(0.0, 0.15, -0.34)
+		mi.scale = Vector3.ONE * 0.8
+		rig.no_parte("tronco").add_child(mi)
+	return mi
+
+
 static var _frasco: ArrayMesh
 
 
@@ -146,10 +164,50 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 		"besta": _besta(v, cor, brilho_mat, rar, r)
 		"amuleto", "talisma", "medalhao", "anel", "presa", "bussola": _amuleto(v, base, cor, brilho_mat, rar, r)
 		"saco_lona", "bolsa_couro", "mochila", "alforje", "bandoleira": _bolsa(v, base, cor, rar, r)
+		"broquel", "escudo_redondo", "pavese": _escudo(v, base, cor, brilho_mat, rar, r)
 		_: _capacete(v, base, cor, brilho_mat, rar, r)
 	if r >= 3 and cat == "arma":
 		v.veias(rar, 2.5 + r, 17 + r, 0.09, 0.3)
 	return v.construir()
+
+
+## Escudo de frente para +Z, centrado na origem (a alça fica atrás, em -Z).
+static func _escudo(v: VoxelBuilder, base: String, cor: Color, bm: float, rar: Color, r: int) -> void:
+	var madeira := MADEIRA if base != "broquel" else cor.darkened(0.1)
+	match base:
+		"broquel", "escudo_redondo":
+			var raio := 6.5 if base == "broquel" else 8.5
+			for x in range(-9, 10):
+				for y in range(-9, 10):
+					var d := Vector2(x, y).length()
+					if d > raio:
+						continue
+					var aro := d > raio - 1.3
+					var c := cor.darkened(0.15) if aro else (madeira if (x + 20) / 3 % 2 == 0 else madeira.darkened(0.18))
+					v.por(Vector3i(x, y, 0), c, bm if aro else 0.0, 0.5 if aro else 0.85)
+					if not aro and base == "escudo_redondo" and absi(x) <= 0 and d > 2.5:
+						v.por(Vector3i(x, y, 1), cor.darkened(0.25), bm)
+			# umbo (o miolo de metal) e alça
+			v.elipsoide(Vector3(0, 0, 1), Vector3(2.2, 2.2, 1.6), cor, bm, 0.35)
+			v.caixa(Vector3i(-2, -1, -2), Vector3i(1, 0, -1), COURO)
+		_:
+			# pavês: retângulo alto, topo arredondado, faixa central
+			for x in range(-6, 7):
+				for y in range(-10, 11):
+					if y > 7 and absi(x) > 6 - (y - 7) * 2:
+						continue
+					var aro := absi(x) >= 6 or y <= -10 or (y > 7 and absi(x) >= 5 - (y - 8) * 2)
+					var faixa := absi(x) <= 1
+					var c := cor.darkened(0.15) if aro else (cor if faixa else (madeira if (y + 20) / 4 % 2 == 0 else madeira.darkened(0.15)))
+					v.por(Vector3i(x, y, 0), c, bm if aro or faixa else 0.0, 0.5 if aro or faixa else 0.85)
+			v.caixa(Vector3i(-1, -3, 1), Vector3i(0, 3, 1), cor.darkened(0.1), bm)
+			v.caixa(Vector3i(-2, -1, -2), Vector3i(1, 0, -1), COURO)
+	if r >= 1:
+		v.por(Vector3i(0, 0, 3 if base != "pavese" else 2), rar, 1.0 + r * 0.9, 0.1)
+	if r >= 3:
+		for a in 4:
+			var ang := a * PI * 0.5 + PI * 0.25
+			v.por(Vector3i(roundi(cos(ang) * 4.0), roundi(sin(ang) * 4.0), 1), rar, 0.8 + r * 0.5, 0.1)
 
 
 static func _gema(v: VoxelBuilder, p: Vector3i, rar: Color, r: int) -> void:

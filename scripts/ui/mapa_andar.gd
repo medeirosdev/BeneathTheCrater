@@ -31,7 +31,7 @@ func _ready() -> void:
 
 func abrir() -> void:
 	visible = true
-	get_tree().paused = true
+	get_tree().paused = not Rede.ativo
 	Som.ui("abrir")
 
 

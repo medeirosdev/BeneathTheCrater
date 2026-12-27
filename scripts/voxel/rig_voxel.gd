@@ -137,9 +137,16 @@ func _ready() -> void:
 	_t = randf() * 10.0
 
 
+## Ações para replicar na rede (co-op): 0 tocar, 1 preparar, 2 soltar, 3 parar.
+signal acao_rede(tipo: int, estado: int)
+var _preparando := false
+
+
 func tocar(estado: Estado) -> void:
 	if morto:
 		return
+	if not _preparando and estado != Estado.PARADO and estado != Estado.ANDAR:
+		acao_rede.emit(0, estado)
 	match estado:
 		Estado.MORRER:
 			pass
@@ -165,7 +172,10 @@ func tocar(estado: Estado) -> void:
 
 ## Começa um golpe e para no ponto de preparo (o aviso), tremendo, até soltar().
 func preparar(estado: Estado) -> void:
+	_preparando = true
 	tocar(estado)
+	_preparando = false
+	acao_rede.emit(1, estado)
 	_segurando = PONTO_PREPARO.has(estado)
 	_t_segura = 0.0
 
@@ -173,6 +183,7 @@ func preparar(estado: Estado) -> void:
 ## Solta o golpe preparado: a animação segue até o impacto.
 func soltar() -> void:
 	_segurando = false
+	acao_rede.emit(2, 0)
 
 
 ## Segundos entre soltar() e o impacto (depende da velocidade).
@@ -195,6 +206,8 @@ func acao_atual() -> int:
 
 ## Interrompe a ação atual (sem tocar outra).
 func parar_acao() -> void:
+	if _acao != -1:
+		acao_rede.emit(3, 0)
 	_acao = -1
 	_p = 0.0
 	_segurando = false

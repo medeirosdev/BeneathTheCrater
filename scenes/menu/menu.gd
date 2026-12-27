@@ -14,6 +14,7 @@ var _painel_arma: PanelContainer
 var _seed_pendente := 0
 var _campo_seed: LineEdit
 var _controles: PanelContainer
+var _painel_coop: PainelCoop
 var _fade: ColorRect
 var _captura := ""
 var _tempo_captura := 2.0
@@ -28,10 +29,39 @@ func _ready() -> void:
 				"tempo": _tempo_captura = p[1].to_float()
 	_criar_cenario()
 	_criar_ui()
+	if _teste_coop():
+		return
 	if not _captura.is_empty():
 		get_viewport().gui_disable_input = true
 		if "--painel=arma" in OS.get_cmdline_user_args():
 			_escolher_arma(0)  # teclas de fora não apertam botões
+		if "--painel=coop" in OS.get_cmdline_user_args():
+			_abrir_coop()
+
+
+## Teste do co-op sem clicar: --coop_host=SEED (começa quando houver 2)
+## ou --coop_entrar=IP. A captura fica para a cena da exploração.
+func _teste_coop() -> bool:
+	for arg in OS.get_cmdline_user_args():
+		var p := arg.trim_prefix("--").split("=", true, 1)
+		if p.size() != 2:
+			continue
+		if p[0] == "coop_host":
+			_captura = ""
+			Rede.nome_local = "Anfitrião"
+			Rede.hospedar()
+			var semente := p[1].to_int()
+			Rede.lista_mudou.connect(func():
+				if Rede.jogadores.size() >= 2 and not Rede.ativo:
+					get_tree().create_timer(0.5).timeout.connect(func(): Rede.comecar(semente)))
+			return true
+		if p[0] == "coop_entrar":
+			_captura = ""
+			Rede.nome_local = "Convidado"
+			Rede.arma_local = "espada"
+			Rede.entrar(p[1])
+			return true
+	return false
 
 
 # --- Cenário ------------------------------------------------------------------
@@ -232,6 +262,7 @@ func _criar_ui() -> void:
 	coluna.add_child(_botoes)
 	_botao("Nova expedição", _escolher_arma.bind(0))
 	_botao("Expedição com seed", _abrir_seed)
+	_botao("Co-op em rede (LAN)", _abrir_coop)
 	_botao("Bestiário", _ir.bind("res://scenes/vitrine/bestiario.tscn"))
 	_botao("Arsenal", _ir.bind("res://scenes/vitrine/arsenal.tscn"))
 	_botao("Vitrine", _ir.bind("res://scenes/vitrine/vitrine.tscn"))
@@ -321,6 +352,10 @@ func _criar_ui() -> void:
 	_painel_arma.visible = false
 	raiz.add_child(_painel_arma)
 
+	_painel_coop = PainelCoop.new()
+	_painel_coop.visible = false
+	raiz.add_child(_painel_coop)
+
 	_controles = EstiloUI.painel_controles()
 	_controles.set_anchors_preset(Control.PRESET_CENTER_RIGHT)
 	_controles.offset_left = -820
@@ -371,6 +406,12 @@ func _nova_expedicao(semente: int) -> void:
 	_ir(EXPLORACAO)
 
 
+func _abrir_coop() -> void:
+	_controles.visible = false
+	_painel_seed.visible = false
+	_painel_coop.abrir()
+
+
 func _abrir_seed() -> void:
 	_controles.visible = false
 	_painel_seed.visible = true
@@ -391,7 +432,10 @@ func _ir(cena: String) -> void:
 
 func _unhandled_input(e: InputEvent) -> void:
 	if e.is_action_pressed("ui_cancel"):
-		if _painel_arma.visible:
+		if _painel_coop.visible:
+			_painel_coop.fechar()
+			(_botoes.get_child(2) as Button).grab_focus()
+		elif _painel_arma.visible:
 			_painel_arma.visible = false
 			(_botoes.get_child(0) as Button).grab_focus()
 		elif _painel_seed.visible:

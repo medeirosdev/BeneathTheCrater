@@ -29,9 +29,10 @@ const STATS_NOMES := {
 	"vida": "vida máx.", "defesa": "defesa", "luz": "luz", "capacidade": "espaços na bolsa",
 	"velocidade": "velocidade", "ataque": "vel. de ataque", "alcance": "alcance",
 	"critico": "crítico", "roubo": "roubo de vida",
+	"bloqueio": "postura poupada na guarda", "aparo": "janela de aparo",
 }
 ## Stats em fração (mostrados como %).
-const PERCENTUAIS := ["velocidade", "ataque", "critico", "roubo"]
+const PERCENTUAIS := ["velocidade", "ataque", "critico", "roubo", "bloqueio", "aparo"]
 
 ## g = gênero (m/f) para concordar os adjetivos.
 const BASES := {
@@ -53,6 +54,10 @@ const BASES := {
 	"mangual": {"nome": "Mangual", "g": "m", "cat": "arma", "stats": {"dano": 3.0, "ataque": -0.1}, "texto": "A bola gira na corrente e acerta tudo em volta."},
 	"garras": {"nome": "Garras", "g": "f", "cat": "arma", "stats": {"dano": 1.0, "ataque": 0.22, "roubo": 0.04}, "texto": "Golpes curtos e muito rápidos. Fazem sangrar vida de volta."},
 	"besta": {"nome": "Besta", "g": "f", "cat": "arma", "stats": {"dano": 3.0, "alcance": 1.0, "ataque": -0.1}, "texto": "Lenta para recarregar. O virote atravessa todo mundo."},
+	# Escudos (outra mão: só com arma de uma mão ou com a bolsa)
+	"broquel": {"nome": "Broquel", "g": "m", "cat": "escudo", "stats": {"bloqueio": 0.3, "aparo": 0.35}, "texto": "Pequeno e rápido: alarga muito a janela de aparo."},
+	"escudo_redondo": {"nome": "Escudo Redondo", "g": "m", "cat": "escudo", "stats": {"bloqueio": 0.45, "aparo": 0.12, "defesa": 1.0}, "texto": "Madeira com aro de metal. Segura quase tudo."},
+	"pavese": {"nome": "Pavês", "g": "m", "cat": "escudo", "stats": {"bloqueio": 0.6, "defesa": 2.0, "velocidade": -0.06}, "bloqueia_perigo": true, "texto": "Um muro portátil: na guarda, segura até golpes vermelhos (metade do dano passa)."},
 	# Essências (elemento puro)
 	"brasa_viva": {"nome": "Brasa Viva", "g": "f", "cat": "essencia", "stats": {"fogo": 1.0}, "texto": "Ainda quente depois de séculos no gelo."},
 	"cristal_gelo": {"nome": "Cristal de Gelo", "g": "m", "cat": "essencia", "stats": {"gelo": 1.0}, "texto": "Frio que morde através da luva."},
@@ -325,7 +330,7 @@ static func _sortear_raridade(rng: RandomNumberGenerator, andar: int, bonus: int
 static func _sortear_base(rng: RandomNumberGenerator) -> String:
 	# armas e essências são mais comuns que equipamentos
 	var x := rng.randf()
-	var cat := "arma" if x < 0.32 else ("essencia" if x < 0.48 else ("consumivel" if x < 0.66 else ("gema" if x < 0.72 else ("capacete" if x < 0.82 else ("amuleto" if x < 0.92 else "bolsa")))))
+	var cat := "arma" if x < 0.30 else ("essencia" if x < 0.45 else ("consumivel" if x < 0.62 else ("gema" if x < 0.68 else ("escudo" if x < 0.75 else ("capacete" if x < 0.84 else ("amuleto" if x < 0.93 else "bolsa"))))))
 	var opcoes: Array = []
 	for b: String in BASES:
 		if BASES[b]["cat"] == cat and b != "saco_lona":
@@ -491,4 +496,5 @@ static func nome_categoria(item: Dictionary) -> String:
 		"capacete": return "Capacete · equipar"
 		"consumivel": return "Consumível · cinto [1] [2] [3]"
 		"gema": return "Gema · fundir na arma (fogueira)"
+		"escudo": return "Escudo · outra mão (arma de uma mão ou bolsa)"
 		_: return "Amuleto · equipar"

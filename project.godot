@@ -21,6 +21,7 @@ config/icon="res://icon.svg"
 
 Som="*res://scripts/audio/som.gd"
 Icones="*res://scripts/ui/icones.gd"
+Rede="*res://scripts/rede/rede.gd"
 
 [display]
 

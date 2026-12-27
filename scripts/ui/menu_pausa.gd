@@ -134,7 +134,7 @@ func abrir() -> void:
 	visible = true
 	_controles.visible = false
 	_visual.visible = false
-	get_tree().paused = true
+	get_tree().paused = not Rede.ativo
 	(_botoes.get_child(0) as Button).grab_focus()
 
 

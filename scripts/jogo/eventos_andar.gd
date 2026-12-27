@@ -105,12 +105,16 @@ func processar(delta: float) -> void:
 		_encerrar(false)
 		_t = 1.0 if forcado != "" else 25.0
 		nivel_agua = 0.0
+	# co-op: quem sorteia o evento é o anfitrião (ele avisa os outros)
+	var manda: bool = m.coop == null or m.coop.host()
 	_t -= delta
-	if _t <= 0.0:
+	if _t <= 0.0 and manda:
 		if atual == "":
 			_comecar()
 		else:
 			_encerrar(true)
+			if m.coop:
+				m.coop.enviar_evento("")
 	_intens = move_toward(_intens, 1.0 if atual != "" else 0.0, delta / (4.0 if atual != "" else 5.0))
 	_tela.visible = _intens > 0.01
 	_mat.set_shader_parameter("intensidade", _intens)
@@ -124,7 +128,22 @@ func processar(delta: float) -> void:
 	_alagar(delta)
 
 
-func _comecar() -> void:
+## Cliente do co-op: o anfitrião mandou começar (ou acabar, com "").
+func forcar(nome: String) -> void:
+	if nome == "":
+		_encerrar(true)
+	elif EVENTOS.has(nome):
+		if atual != "":
+			_encerrar(false)
+		_comecar(nome)
+	_t = 999.0
+
+
+func _comecar(escolhido := "") -> void:
+	if escolhido != "":
+		atual = escolhido
+		_iniciar_atual()
+		return
 	var b: String = m.andar.get("bioma", "gelo")
 	var total := 0
 	for k: String in EVENTOS:
@@ -139,6 +158,12 @@ func _comecar() -> void:
 		atual = forcado
 	if atual == "":
 		return
+	if m.coop:
+		m.coop.enviar_evento(atual)
+	_iniciar_atual()
+
+
+func _iniciar_atual() -> void:
 	_t = _rng.randf_range(30.0, 45.0)
 	_mat.set_shader_parameter("modo", EVENTOS[atual]["modo"])
 	m._avisar_item(EVENTOS[atual]["aviso"])

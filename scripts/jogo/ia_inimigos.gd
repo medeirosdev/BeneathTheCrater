@@ -32,6 +32,8 @@ var m: Node
 var projeteis: Array[Dictionary] = []
 var _marcas: Array[Node3D] = []
 var _ultimo_corpo := -10.0
+## Raios, fissuras, sopros, anéis, minas, saltos... (AtaquesVariados)
+var variados: AtaquesVariados
 
 
 ## Desaceleração do empurrão dos golpes (m/s²).
@@ -41,6 +43,8 @@ const ESCALA_VEL := 1.35
 
 
 func _init(mundo: Node) -> void:
+	variados = AtaquesVariados.new(self, mundo)
+	add_child(variados)
 	m = mundo
 
 
@@ -275,6 +279,7 @@ func limpar() -> void:
 		if is_instance_valid(mc):
 			mc.queue_free()
 	_marcas.clear()
+	variados.limpar()
 
 
 func em_combate() -> bool:
@@ -295,6 +300,7 @@ func chefe_ativo() -> Dictionary:
 
 func processar(delta: float) -> void:
 	_projeteis(delta)
+	variados.processar(delta)
 	if m.sala == null:
 		return
 	for e in m.sala.inimigos.duplicate():
@@ -846,7 +852,7 @@ func _escolher(e: Dictionary, dist: float) -> Dictionary:
 	var total := 0.0
 	var ocupados := 0
 	for outro in m.sala.inimigos:
-		if outro != e and outro.get("fase", "") in ["aviso", "golpe"] and outro.get("ataque", {}).get("tipo", "") in ["corpo", "corpo_area", "investida", "teleporte"]:
+		if outro != e and outro.get("fase", "") in ["aviso", "golpe"] and (outro.get("ataque", {}).get("tipo", "") in ["corpo", "corpo_area", "investida", "teleporte"] or outro.get("ataque", {}).get("tipo", "") in AtaquesVariados.PERTO):
 			ocupados += 1
 	for at: Dictionary in e["perfil"]["ataques"]:
 		if at.get("so_chefe", false) and not e["chefe"]:
@@ -862,8 +868,9 @@ func _escolher(e: Dictionary, dist: float) -> Dictionary:
 			"area_alvo": ok = dist <= 9.5
 			"area_proprio": ok = dist <= at.get("dist_max", at["raio"])
 			"teleporte": ok = dist >= at.get("dist_min", 2.0)
+			_: ok = variados.cuida(at["tipo"]) and variados.pode(e, at, dist)
 		# no máximo dois atacando de perto ao mesmo tempo, e um começo por vez
-		if ok and at["tipo"] in ["corpo", "corpo_area", "investida", "teleporte"]:
+		if ok and (at["tipo"] in ["corpo", "corpo_area", "investida", "teleporte"] or at["tipo"] in AtaquesVariados.PERTO):
 			if ocupados >= 2 or m._tempo - _ultimo_corpo < 0.45:
 				ok = false
 		if ok:
@@ -900,6 +907,8 @@ func _comecar(e: Dictionary, at: Dictionary) -> void:
 		e["finta_t"] = randf_range(0.3, 0.6)
 		e["t_fase"] += e["finta_t"]
 	e["anim"] = E.MAGIA if at["tipo"] in ["projetil", "area_alvo", "area_proprio"] else E.ATACAR
+	if variados.cuida(at["tipo"]):
+		e["anim"] = variados.anim(at)
 	rig.preparar(e["anim"])
 	if e["perigo_vis"]:
 		Som.tocar("perigo", rig.position, -2.0)
@@ -918,6 +927,8 @@ func _comecar(e: Dictionary, at: Dictionary) -> void:
 			e["dir"] = (_pos_alvo() - rig.position).normalized()
 			e["dir"].y = 0.0
 			e["marcas"] = [_marca_linha(rig.position, e["dir"], at["alcance"], e["t_fase"], e["perigo_vis"])]
+		_ when variados.cuida(at["tipo"]):
+			variados.comecar(e, at)
 		"area_alvo":
 			e["alvos"] = []
 			for i in at.get("n", 1):
@@ -958,6 +969,8 @@ func _fase(e: Dictionary, delta: float) -> void:
 							e["alvos"][i] += delta_alvo
 					if e["t_fase"] < 0.45:
 						_meteoro_caindo(e)
+				var tipo_v when variados.cuida(tipo_v):
+					variados.aviso(e, at, delta)
 			_atualizar_marcas(e)
 			if e["t_fase"] <= 0.0:
 				_soltar(e)
@@ -1015,7 +1028,7 @@ func _impacto(e: Dictionary) -> void:
 		"corpo":
 			var para: Vector3 = _pos_alvo() - rig.position
 			para.y = 0.0
-			if para.length() <= at["alcance"] + 0.2 and (para.length() < 0.4 or frente.dot(para.normalized()) >= at.get("arco", 0.35)):
+			if para.length() <= at.get("alcance", 1.7) + 0.2 and (para.length() < 0.4 or frente.dot(para.normalized()) >= at.get("arco", 0.35)):
 				var res := _acertar(e, at)
 				aparado = res == "aparado"
 				if res == "bloqueado" and e["golpes"] <= 1 and not e.get("emendou", false) and randf() < 0.45:
@@ -1023,6 +1036,9 @@ func _impacto(e: Dictionary) -> void:
 					e["emendou"] = true
 			else:
 				Som.tocar("golpe", rig.position, -10.0)
+			variados.corte(rig, at)
+			if at.get("lamina", false):
+				_disparar(e, {"vel": 9.0, "dano": at.get("dano_lamina", 2), "forma": "lamina", "elemento": at.get("elemento", ""), "tamanho": 1.3}, 0.0)
 		"corpo_area":
 			var centro: Vector3 = rig.position + frente * at["frente"]
 			centro.y = 0.0
@@ -1037,15 +1053,25 @@ func _impacto(e: Dictionary) -> void:
 			for alvo: Vector3 in e["alvos"]:
 				_acertar_area(e, at, alvo)
 				_onda(alvo, at)
+				variados.queda_impacto(alvo, at)
+				if at.has("poca"):
+					variados.poca(e, at, alvo, at["raio"])
 			for q in e.get("rochas", []):
 				if is_instance_valid(q):
 					(q as Node).queue_free()
 			e["rochas"] = []
 		"projetil":
-			var n: int = 1 if at.has("seq") else at.get("n", 1)
-			for i in n:
-				var desvio: float = (i - (n - 1) * 0.5) * float(at.get("espalha", 0.0))
-				_disparar(e, at, desvio)
+			var padrao := variados.desvios(e, at)
+			if not padrao.is_empty():
+				for desvio: float in padrao:
+					_disparar(e, at, desvio)
+			else:
+				var n: int = 1 if at.has("seq") else at.get("n", 1)
+				for i in n:
+					var desvio: float = (i - (n - 1) * 0.5) * float(at.get("espalha", 0.0))
+					_disparar(e, at, desvio)
+		var tipo_v when variados.cuida(tipo_v):
+			variados.impacto(e, at)
 	_limpar_marcas(e)
 	e["golpes"] -= 1
 	if e["golpes"] > 0 and not aparado:
@@ -1066,7 +1092,8 @@ func _terminar(e: Dictionary, at: Dictionary) -> void:
 	var rig: RigVoxel = e["rig"]
 	e["emendou"] = false
 	e["fase"] = "recuo"
-	e["t_fase"] = 0.9 if e["grupo"] == "Golens" else 0.55
+	e["t_fase"] = (0.9 if e["grupo"] == "Golens" else 0.55) + float(e.get("travado", 0.0))
+	e["travado"] = 0.0
 	e["recarga"] = at.get("recarga", 1.5) * randf_range(0.8, 1.25) * e["mult_recarga"]
 	e["perigo_vis"] = false
 	rig.definir_aura(Color(0, 0, 0, 0))
@@ -1269,6 +1296,8 @@ func _sumir(e: Dictionary) -> void:
 		if not m.sala.inimigos.has(e) or e["atordoado_t"] > 0.0:
 			return
 		var at: Dictionary = e["ataque"].duplicate()
+		if at.get("tipo", "") != "teleporte":
+			return
 		at["tipo"] = "corpo"
 		e["ataque"] = at
 		e["golpes"] = 1
@@ -1297,43 +1326,8 @@ func _disparar(e: Dictionary, at: Dictionary, desvio: float) -> void:
 	dir.y = 0.0
 	dir = dir.normalized().rotated(Vector3.UP, desvio)
 	var el: String = at.get("elemento", "")
-	var cor: Color = COR_ELEM.get(el, COR_ELEM[""])
 	var tam: float = at.get("tamanho", 1.0)
-	var no := Node3D.new()
-	var bola := MeshInstance3D.new()
-	var esfera := SphereMesh.new()
-	esfera.radius = 0.13 * tam
-	esfera.height = 0.26 * tam
-	esfera.radial_segments = 12
-	esfera.rings = 6
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = cor
-	mat.emission_enabled = true
-	mat.emission = cor
-	mat.emission_energy_multiplier = 7.0
-	esfera.material = mat
-	bola.mesh = esfera
-	no.add_child(bola)
-	var luz := OmniLight3D.new()
-	luz.light_color = cor
-	luz.light_energy = 2.2
-	luz.omni_range = 2.6
-	no.add_child(luz)
-	var rastro: CPUParticles3D = m._fx(el if el != "" else "fogo", "aura")
-	rastro.amount = 24
-	rastro.emission_sphere_radius = 0.1 * tam
-	no.add_child(rastro)
-	if at.get("perigo", false):
-		var anel := MeshInstance3D.new()
-		var tor := TorusMesh.new()
-		tor.inner_radius = 0.22 * tam
-		tor.outer_radius = 0.28 * tam
-		var mt := StandardMaterial3D.new()
-		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mt.albedo_color = COR_PERIGO * 3.0
-		tor.material = mt
-		anel.mesh = tor
-		no.add_child(anel)
+	var no := variados.visual_projetil(at.get("forma", "bola"), el, tam, at.get("perigo", false))
 	m.sala.add_child(no)
 	no.global_position = origem
 	projeteis.append({
@@ -1341,6 +1335,7 @@ func _disparar(e: Dictionary, at: Dictionary, desvio: float) -> void:
 		"elemento": el, "lento": at.get("lento", 0.0), "perigo": at.get("perigo", false),
 		"teleguiado": at.get("teleguiado", 0.0), "vida": 4.5, "refletido": false, "efeitos": at.get("efeitos", {}), "raio": 0.45 * maxf(1.0, tam * 0.8),
 	})
+	variados.extras_projetil(projeteis.back(), at, desvio)
 	if m.coop and m.coop.host():
 		projeteis.back()["rid"] = m.coop.enviar_projetil(projeteis.back(), origem, tam)
 	Som.tocar("projetil_" + (el if el in ["fogo", "gelo"] else "lanca"), origem, -3.0)
@@ -1363,11 +1358,18 @@ func _projeteis(delta: float) -> void:
 		if not p["refletido"]:
 			vel = m.ideias.curvar(vel, no.global_position, false, delta)
 			p["vel"] = vel
+		if not p["refletido"] and variados.atualizar_projetil(p, delta):
+			continue
+		vel = p["vel"]
 		var pos := no.global_position + vel * delta
 		no.global_position = pos
 		var chao := Vector3(pos.x, 0, pos.z)
-		if p["vida"] <= 0.0 or not m.sala.pode_andar(chao, 0.05, true):
+		if p["vida"] <= 0.0:
 			_estourar(p)
+			continue
+		if not m.sala.pode_andar(chao, 0.05, true):
+			if not variados.quicar(p, pos):
+				_estourar(p)
 			continue
 		if p["refletido"]:
 			for e in m.sala.inimigos.duplicate():

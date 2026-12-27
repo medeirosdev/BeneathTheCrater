@@ -1390,6 +1390,8 @@ func _processar(delta: float) -> void:
 				pass
 			"testar_ideias":
 				_testar_ideias()
+			"ataques":
+				_testar_ataques()
 			"totem":
 				# um totem de fogo do lado do explorador, cuspindo para perto dele
 				var pt := jogador.position + Vector3(-2.2, 0, -0.6)
@@ -4228,7 +4230,15 @@ func _aplicar_golpe(area: bool, centro: Vector3, alcance: float, mult: float, fo
 	return acertou
 
 
+## Multiplicador geral do dano do explorador (bolsa, armas, tiros, escudo).
+const FORCA_JOGADOR := 3.0
+
+
 func _dano_base() -> float:
+	return _dano_base_cru() * FORCA_JOGADOR
+
+
+func _dano_base_cru() -> float:
 	if _usando_arma():
 		var extra := 0.0
 		for slot: String in ["capacete", "amuleto"]:
@@ -6045,6 +6055,44 @@ func _unhandled_input(evento: InputEvent) -> void:
 
 
 ## Teste de fumaça das ideias: chama cada sistema e imprime o que aconteceu.
+## Teste: invoca cada criatura e força cada golpe novo (--acao=ataques [--ataque=nome]).
+func _testar_ataques() -> void:
+	var filtro := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--ataque="):
+			filtro = arg.trim_prefix("--ataque=")
+	for e in sala.inimigos.duplicate():
+		ia._limpar_inimigo(e)
+		(e["rig"] as Node).queue_free()
+		sala.inimigos.erase(e)
+	var n := 0
+	for nome: String in AtaquesExtras.EXTRAS:
+		for at: Dictionary in AtaquesExtras.EXTRAS[nome]:
+			if filtro != "" and at["nome"] != filtro:
+				continue
+			vida = _vida_max()
+			_invulneravel = 9999.0 if filtro == "" else 0.0
+			var e := invocar(nome, jogador.position + Vector3(0.5, 0, 3.6))
+			await get_tree().create_timer(0.5, false).timeout
+			if not sala.inimigos.has(e):
+				continue
+			ia._cancelar(e)
+			e["recarga"] = 99.0
+			var at_real: Dictionary = at
+			for a: Dictionary in e["perfil"]["ataques"]:
+				if a["nome"] == at["nome"]:
+					at_real = a
+			ia._comecar(e, at_real)
+			print("ATAQUE %d %s / %s" % [n, nome, at["nome"]])
+			n += 1
+			await get_tree().create_timer(3.4 if filtro == "" else 30.0, false).timeout
+			if sala.inimigos.has(e):
+				ia._limpar_inimigo(e)
+				(e["rig"] as Node).queue_free()
+				sala.inimigos.erase(e)
+	print("ATAQUES TESTADOS: %d de %d" % [n, AtaquesExtras.total()])
+
+
 func _testar_ideias() -> void:
 	var rng_t := RandomNumberGenerator.new()
 	rng_t.seed = 4

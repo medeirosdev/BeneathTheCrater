@@ -1029,7 +1029,7 @@ func _marca(sala_id: int, linha: bool, pos: Vector3, raio_ou_dir: Variant, comp:
 func enviar_projetil(p: Dictionary, origem: Vector3, tam: float) -> int:
 	var rid := _proximo_rid
 	_proximo_rid += 1
-	_enviar(&"_projetil", [_sala_id(), rid, origem, p["vel"], p["elemento"], tam, p["perigo"], p["vida"]])
+	_enviar(&"_projetil", [_sala_id(), rid, origem, p["vel"], p["elemento"], tam, p["perigo"], p["vida"], String(p.get("forma", "bola"))])
 	return rid
 
 
@@ -1038,43 +1038,43 @@ func fim_projetil(rid: int) -> void:
 
 
 @rpc("authority", "reliable")
-func _projetil(sala_id: int, rid: int, origem: Vector3, vel: Vector3, el: String, tam: float, perigo: bool, vida: float) -> void:
+func _projetil(sala_id: int, rid: int, origem: Vector3, vel: Vector3, el: String, tam: float, perigo: bool, vida: float, forma: String) -> void:
 	if sala_id != _sala_id():
 		return
-	var cor: Color = IAInimigos.COR_ELEM.get(el, IAInimigos.COR_ELEM[""])
-	var no := Node3D.new()
-	var bola := MeshInstance3D.new()
-	var esfera := SphereMesh.new()
-	esfera.radius = 0.13 * tam
-	esfera.height = 0.26 * tam
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = cor
-	mat.emission_enabled = true
-	mat.emission = cor
-	mat.emission_energy_multiplier = 7.0
-	esfera.material = mat
-	bola.mesh = esfera
-	no.add_child(bola)
-	var luz := OmniLight3D.new()
-	luz.light_color = cor
-	luz.light_energy = 2.2
-	luz.omni_range = 2.6
-	no.add_child(luz)
-	if perigo:
-		var anel := MeshInstance3D.new()
-		var tor := TorusMesh.new()
-		tor.inner_radius = 0.22 * tam
-		tor.outer_radius = 0.28 * tam
-		var mt := StandardMaterial3D.new()
-		mt.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mt.albedo_color = IAInimigos.COR_PERIGO * 3.0
-		tor.material = mt
-		anel.mesh = tor
-		no.add_child(anel)
+	var no: Node3D = m.ia.variados.visual_projetil(forma, el, tam, perigo)
 	m.sala.add_child(no)
 	no.global_position = origem
+	if forma in ["lamina", "agulha", "lanca", "cometa", "cranio", "onda", "lingote"]:
+		no.rotation.y = atan2(vel.x, vel.z)
 	_projeteis[rid] = {"no": no, "vel": vel, "vida": vida}
 	Som.tocar("projetil_" + (el if el in ["fogo", "gelo"] else "lanca"), origem, -3.0)
+
+
+func projetil_vel(rid: int, pos: Vector3, vel: Vector3) -> void:
+	_enviar(&"_projetil_vel", [_sala_id(), rid, pos, vel])
+
+
+@rpc("authority", "reliable")
+func _projetil_vel(sala_id: int, rid: int, pos: Vector3, vel: Vector3) -> void:
+	if sala_id != _sala_id() or not _projeteis.has(rid):
+		return
+	var p: Dictionary = _projeteis[rid]
+	p["vel"] = vel
+	p["vida"] = maxf(float(p["vida"]), 2.5)
+	if is_instance_valid(p["no"]):
+		(p["no"] as Node3D).global_position = pos
+		if vel.length() > 0.1:
+			(p["no"] as Node3D).rotation.y = atan2(vel.x, vel.z)
+
+
+func enviar_fx_var(nome: String, d: Dictionary) -> void:
+	_enviar(&"_fx_var", [_sala_id(), nome, d])
+
+
+@rpc("authority", "reliable")
+func _fx_var(sala_id: int, nome: String, d: Dictionary) -> void:
+	if sala_id == _sala_id():
+		m.ia.variados.fx_local(nome, d)
 
 
 @rpc("authority", "reliable")

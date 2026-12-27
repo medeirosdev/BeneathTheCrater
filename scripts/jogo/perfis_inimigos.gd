@@ -336,5 +336,12 @@ const PERFIS := {
 }
 
 
+static var _cache: Dictionary = {}
+
+
+## Perfil com os golpes extras (AtaquesExtras) já somados.
 static func de(nome: String) -> Dictionary:
-	return PERFIS.get(nome, PERFIS["goblin_catador"])
+	if not _cache.has(nome):
+		var chave := nome if PERFIS.has(nome) else "goblin_catador"
+		_cache[nome] = AtaquesExtras.aplicar(chave, PERFIS[chave])
+	return _cache[nome]

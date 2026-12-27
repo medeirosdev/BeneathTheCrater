@@ -13,7 +13,7 @@ Precisa do Godot 4.8 (versão normal serve; não usa C#).
 ```bash
 ./jogar.sh          # Linux/macOS  (Windows: jogar.bat)
 ```
-Na primeira vez, e depois de um `git pull` que traga assets novos, o script importa os recursos (`godot --headless --path . --import`). Sem isso o Godot não conhece as classes do projeto e o menu abre quebrado. Para forçar: `./jogar.sh --reimportar`.
+Na primeira vez, e sempre que um `git pull` trouxer scripts ou assets novos, o script importa os recursos sozinho (`godot --headless --path . --import`). Sem isso o Godot não conhece as classes novas e dá erro como `Identifier "GolpesArmas" not declared`. Rodando `godot .` direto depois de um pull, rode antes `godot --headless --path . --import`. Para forçar: `./jogar.sh --reimportar`.
 Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com seed** repete um mapa (números ou palavras viram seed).
 
 | Comando | Ação |

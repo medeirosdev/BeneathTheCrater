@@ -242,6 +242,7 @@ func processar(delta: float) -> void:
 	_t += delta
 	if m.sala == null:
 		return
+	m.sala.fogo_apagado = fogueira_apagada()
 	_eco_cd -= delta
 	_processar_farol(delta)
 	_processar_bolsa_viva(delta)
@@ -746,22 +747,24 @@ func _montar_eco() -> void:
 func passo(pe: Vector3) -> void:
 	if m.sala.def.get("ideia", "") != "eco" or m.agachado or _eco_cd > 0.0:
 		return
-	_eco_cd = 0.45
+	_eco_cd = 0.7
 	var anel := MeshInstance3D.new()
 	var tor := TorusMesh.new()
-	tor.inner_radius = 0.45
+	tor.inner_radius = 0.47
 	tor.outer_radius = 0.5
+	tor.rings = 32
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat.albedo_color = Color(0.6, 0.8, 1.0, 0.6)
+	mat.albedo_color = Color(0.6, 0.8, 1.0, 0.35)
 	tor.material = mat
 	anel.mesh = tor
 	anel.position = Vector3(pe.x, 0.36, pe.z)
 	m.sala.add_child(anel)
 	var tw := anel.create_tween()
-	tw.tween_property(anel, "scale", Vector3.ONE * 16.0, 0.9)
-	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.9)
+	anel.scale = Vector3(1.0, 0.3, 1.0)
+	tw.tween_property(anel, "scale", Vector3(7.0, 0.3, 7.0), 0.6).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	tw.parallel().tween_property(mat, "albedo_color:a", 0.0, 0.6)
 	tw.tween_callback(anel.queue_free)
 	if m.coop and m.coop.cliente():
 		return
@@ -1082,7 +1085,7 @@ func _processar_magnetismo(delta: float) -> void:
 
 
 func fogueira_apagada() -> bool:
-	return m.eventos != null and m.eventos.atual == "cinzas"
+	return m.eventos != null and m.eventos.atual in ["cinzas", "chuva"]
 
 
 ## Sala limpa durante a chuva de cinzas: às vezes sobra uma bandagem.
@@ -1574,6 +1577,7 @@ func interacao_perto(limite: float) -> Dictionary:
 			"bau_grupo": op = {"texto": "[E] baú do grupo  ·  passar itens", "acao": abrir_bau_grupo}
 		if op.is_empty():
 			continue
+		op["pos"] = (n as Node3D).position
 		menor = d
 		melhor = op
 	# co-op: carregar um caído (ou largar)
@@ -1584,7 +1588,7 @@ func interacao_perto(limite: float) -> Dictionary:
 			for id in m.coop.avatares:
 				var a: Dictionary = m.coop.avatares[id]
 				if a["morto"] and a["sala"] == m.sala.def["id"] and m._dist_chao((a["rig"] as Node3D).position) < 1.6:
-					melhor = {"texto": "[E] carregar %s" % Rede.jogadores.get(id, {}).get("nome", "o companheiro"), "acao": _carregar_caido.bind(id)}
+					melhor = {"texto": "[E] carregar %s" % Rede.jogadores.get(id, {}).get("nome", "o companheiro"), "acao": _carregar_caido.bind(id), "pos": (a["rig"] as Node3D).position}
 	return melhor
 
 

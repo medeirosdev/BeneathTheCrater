@@ -166,6 +166,7 @@ func _visual(v: Dictionary) -> void:
 	a["equip"] = []
 	rig.arma = v.get("arma", "")
 	rig.duas_maos = v.get("duas", false)
+	rig.escudo_braco = false
 	var bolso: Dictionary = v.get("bolso", {})
 	if not bolso.is_empty() and Itens.BASES.has(bolso.get("base", "")):
 		a["equip"].append(ModelosItens.prender(rig, bolso, v.get("usando", false)))
@@ -541,18 +542,19 @@ func votar(id: int, destino: int, porta: String) -> void:
 	_contar_votos()
 
 
-## Alguém parado demais: depois de 8 s, metade dos votos basta.
+## Grupo de 3+ com alguém enrolando: depois de 15 s, a MAIORIA basta.
+## Em dupla nunca força: ninguém é puxado de sala sem ir até a porta.
 func _votos_vencidos() -> void:
 	var mais_velho := 0.0
 	for id in votos:
 		mais_velho = maxf(mais_velho, m._tempo - float(votos[id]["t"]))
-	if mais_velho < 8.0:
+	if mais_velho < 15.0:
 		return
 	var de_pe := 0
 	for a in alvos():
 		if not a["morto"]:
 			de_pe += 1
-	if votos.size() * 2 >= de_pe:
+	if de_pe >= 3 and votos.size() * 2 > de_pe:
 		_contar_votos(true)
 
 
@@ -598,7 +600,7 @@ func _votos(contagem: Dictionary, de_pe: int) -> void:
 	for d in contagem:
 		total += int(contagem[d])
 	if total > 0 and total < de_pe:
-		m._avisar_item("Votos na porta: %d de %d" % [total, de_pe])
+		m._avisar_item("Seu grupo está esperando na porta das brasas  ·  %d de %d" % [total, de_pe])
 
 
 ## Brasas na porta mais votada (sinal no mundo, sem texto).

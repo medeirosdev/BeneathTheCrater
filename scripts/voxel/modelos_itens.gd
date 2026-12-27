@@ -48,10 +48,12 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 	if base == "arco":
 		# arco em pé na mão esquerda, segurado pelo meio
 		parte = "braco_e"
-		mi.rotation = Vector3(0, PI * 0.5, PI)
-		mi.scale = Vector3.ONE * 0.6
-		var meio := mi.mesh.get_aabb().size.y * 0.5
-		mi.position = MAO - mi.basis * Vector3(0, meio, 0)
+		# perpendicular ao braço: com o braço esticado para mirar o arco fica
+		# em pé, a barriga curva para a frente e a corda voltada para o rosto
+		mi.basis = Basis(Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0)).scaled(Vector3.ONE * 0.75)
+		var aabb := mi.mesh.get_aabb()
+		var meio := aabb.position + aabb.size * 0.5
+		mi.position = MAO - mi.basis * Vector3(0, meio.y, 0)
 	elif base == "besta":
 		# coronha na direção do ombro, arco para a frente (aponta para onde o braço aponta)
 		mi.rotation = Vector3(PI, 0, 0)
@@ -81,6 +83,7 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 static func prender_escudo(rig: RigVoxel, item: Dictionary, no_braco: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	mi.mesh = malha(item)
+	rig.escudo_braco = no_braco and rig.no_parte("braco_e") != null
 	if no_braco and rig.no_parte("braco_e"):
 		mi.rotation = Vector3(0, PI * 0.5, 0)
 		mi.position = Vector3(0.13, -0.6, 0.05)

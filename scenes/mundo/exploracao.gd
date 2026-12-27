@@ -204,6 +204,9 @@ var _fogueira_atual := Vector3.INF
 var _cura_fogueira_t := 0.0
 var _loja_aberta := false
 var _interacao := Callable()
+## Onde está a coisa da interação atual (clique do mouse em cima dela = [E]).
+var _interacao_pos := Vector3.INF
+var _mouse_mao := false
 var _luz_bolsa: OmniLight3D
 var _fx_bolsa: Dictionary = {}
 var _brilho_golpe := 0.0
@@ -4182,6 +4185,80 @@ func _recolher_bolsa() -> void:
 ## Aplica um golpe: `area` = círculo em volta de `centro`; senão, cone à frente
 ## do jogador até `alcance`. Usa os elementos da bolsa (ou da arma do bolso).
 ## `postura_mult` = quanto enche a postura; `pesado` = derruba inimigos leves.
+## Drop por RNG (cada jogador sorteia o seu): chance de item por inimigo,
+## raridade sorteada pelos pesos de Itens.RARIDADES (subindo com o andar,
+## elites e chefes). Às vezes moedas, consumíveis ou uma gema.
+func _espolio_aleatorio(e: Dictionary, onde: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	var chefe: bool = e.get("chefe", false)
+	var elite: bool = e.get("afixo", "") != ""
+	var invocado: bool = e.get("indice", 0) == -2
+	var chance := 0.03 if invocado else 0.16
+	var bonus := 0
+	var n := 1
+	if elite:
+		chance = 0.75
+		bonus = 1
+	if chefe:
+		chance = 1.0
+		bonus = 2
+		n = 3
+	chance += 0.02 * (_numero - 1)
+	for i in n:
+		if rng.randf() < chance:
+			sala.largar_item(Itens.gerar(rng, _numero, bonus), onde, 1.0)
+	if rng.randf() < (0.04 if invocado else 0.35):
+		sala.largar_moedas(rng.randi_range(1, 4) + 2 * _numero, onde)
+	if rng.randf() < 0.06:
+		var opcoes := ["bandagem", "facas", "bomba_brasa", "bomba_gelo", "oleo_brasa", "pedra_amolar", "sinal_grudento", "cristal_luz"]
+		sala.largar_item(Itens.consumivel(opcoes[rng.randi() % opcoes.size()]), onde, 0.8)
+	if rng.randf() < (0.5 if chefe else 0.03):
+		sala.largar_item(Itens.gema_aleatoria(rng, _numero), onde, 0.9)
+
+
+## Caixotes de madeira no alcance do golpe quebram e às vezes soltam moedas.
+func _quebrar_caixotes(area: bool, centro: Vector3, alcance: float, arco: float) -> void:
+	var frente := _frente()
+	for cx: Dictionary in sala.caixotes.duplicate():
+		var para: Vector3 = cx["pos"] - (centro if area else jogador.position)
+		para.y = 0.0
+		var dist := para.length()
+		if dist > alcance + 0.4:
+			continue
+		if not area and dist > 0.6 and frente.dot(para.normalized()) < minf(arco, 0.2):
+			continue
+		var p: Vector3 = cx["pos"]
+		sala.quebrar_caixote(cx)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Color("#7a5230")
+		for i in 10:
+			var lasca := MeshInstance3D.new()
+			var b := BoxMesh.new()
+			b.size = Vector3(randf_range(0.08, 0.25), 0.06, randf_range(0.08, 0.3))
+			b.material = mat
+			lasca.mesh = b
+			sala.add_child(lasca)
+			lasca.position = p + Vector3(randf_range(-0.2, 0.2), 0.5, randf_range(-0.2, 0.2))
+			var alvo := lasca.position + Vector3(randf_range(-1.4, 1.4), 0.0, randf_range(-1.4, 1.4))
+			alvo.y = 0.05
+			var tw := lasca.create_tween()
+			tw.tween_property(lasca, "position", alvo + Vector3(0, 0.9, 0), 0.18).set_ease(Tween.EASE_OUT)
+			tw.parallel().tween_property(lasca, "rotation", Vector3(randf() * 6, randf() * 6, randf() * 6), 0.5)
+			tw.tween_property(lasca, "position", alvo, 0.25).set_ease(Tween.EASE_IN)
+			tw.tween_interval(1.5)
+			tw.tween_property(lasca, "scale", Vector3.ZERO, 0.4)
+			tw.tween_callback(lasca.queue_free)
+		_poeira(p + Vector3(0, 0.3, 0), 0.7)
+		Som.tocar("bloqueio", p, -2.0, 0.6)
+		var sorte := randf()
+		if sorte < 0.55:
+			sala.largar_moedas(randi_range(2, 6) + 2 * _numero, p)
+		elif sorte < 0.62:
+			var opcoes := ["bandagem", "facas", "bomba_brasa", "bomba_gelo", "isca", "sinal_grudento"]
+			sala.largar_item(Itens.consumivel(opcoes[randi() % opcoes.size()]), p, 0.5)
+
+
 func _aplicar_golpe(area: bool, centro: Vector3, alcance: float, mult: float, forca_fx: float, postura_mult := 1.0, pesado := false, arco := 0.05) -> bool:
 	if pesado:
 		_checar_secretas(centro, alcance)
@@ -4202,6 +4279,7 @@ func _aplicar_golpe(area: bool, centro: Vector3, alcance: float, mult: float, fo
 		acertou = true
 		if _ferir(e, para.normalized() if dist > 0.01 else frente, dano, true, postura_mult, pesado):
 			ferido = true
+	_quebrar_caixotes(area, centro, alcance, arco)
 	if ferido:
 		Som.tocar("impacto_pesado" if pesado else "impacto", centro, -1.0)
 		_hitstop(0.1 if pesado else 0.05)
@@ -4518,6 +4596,8 @@ func _matar(e: Dictionary, copia := false) -> void:
 		for i in 2:
 			sala.largar_item(Itens.gerar(rng_m, _numero, e["espolio"]), rig.position, 1.0)
 		sala.largar_moedas(10 + 4 * _numero, rig.position)
+	else:
+		_espolio_aleatorio(e, rig.position)
 	rig.atordoado = false
 	rig.guarda = false
 	rig.definir_aura(Color(0, 0, 0, 0))
@@ -4761,6 +4841,7 @@ func _item_com_poder(poder: String) -> Dictionary:
 func _avisos() -> void:
 	var texto := ""
 	_interacao = Callable()
+	_interacao_pos = Vector3.INF
 	var item_perto: Dictionary = {}
 	if not _morto and not _transicao and not _inv_aberto and not _loja_aberta:
 		var melhor := 1.4
@@ -4770,10 +4851,12 @@ func _avisos() -> void:
 				melhor = dist
 				texto = "[E] revirar o corpo do explorador (%d itens)" % (corpo["def"]["itens"] as Array).size()
 				_interacao = _revirar_corpo.bind(corpo)
+				_interacao_pos = corpo["pos"]
 		if sala.mercador_pos != Vector3.INF and _dist_chao(sala.mercador_pos) < 2.0:
 			melhor = _dist_chao(sala.mercador_pos)
 			texto = "[E] negociar com o mercador"
 			_interacao = _abrir_loja
+			_interacao_pos = sala.mercador_pos
 		for fog: Vector3 in sala.fogueiras:
 			if _dist_chao(fog) < minf(melhor, 1.9):
 				melhor = _dist_chao(fog)
@@ -4783,18 +4866,21 @@ func _avisos() -> void:
 				else:
 					texto = "[E] sentar na fogueira  ·  recuperar vida e fundir gemas"
 					_interacao = _sentar.bind(fog)
+					_interacao_pos = fog
 		for bau in sala.baus:
 			var dist := _dist_chao(bau["pos"])
 			if dist < melhor:
 				melhor = dist
 				texto = "[E] abrir o baú"
 				_interacao = _abrir_bau.bind(bau)
+				_interacao_pos = bau["pos"]
 		for entrada in sala.itens_chao:
 			var dist := _dist_chao(entrada["pos"])
 			if dist < minf(melhor, 1.0):
 				melhor = dist
 				item_perto = entrada["item"]
 				_interacao = _pegar.bind(entrada)
+				_interacao_pos = entrada["pos"]
 				if Itens.categoria(item_perto) == "gema":
 					texto = "Mochila cheia" if bolsa.estoque_cheio() else "[E] guardar a gema na mochila"
 				elif Bolsa.vai_dentro(item_perto):
@@ -4812,6 +4898,7 @@ func _avisos() -> void:
 				"prisioneiro": "[E] Soltar o explorador acorrentado",
 			}[sala.evento_tipo]
 			_interacao = _usar_evento
+			_interacao_pos = sala.evento_pos
 		if sala.elevador_pos != Vector3.INF and _dist_chao(sala.elevador_pos) < minf(melhor, 1.6):
 			melhor = _dist_chao(sala.elevador_pos)
 			var ativos: Array = andar.get("elevadores", [])
@@ -4821,19 +4908,23 @@ func _avisos() -> void:
 				else:
 					texto = "[E] Elevador  ·  descer até %s" % andar["salas"][ativos.back()]["titulo"]
 					_interacao = _usar_elevador.bind(ativos.back())
+					_interacao_pos = sala.elevador_pos
 			elif not ativos.has(sala.def["id"]) and ideias.elevador_quebrado():
 				texto = "Elevador sem uma engrenagem  ·  ela está em algum lugar do andar"
 				_interacao = Callable()
 			elif not ativos.has(sala.def["id"]):
 				texto = "[E] Ativar o elevador  ·  atalho até o acampamento"
 				_interacao = _ativar_elevador
+				_interacao_pos = sala.elevador_pos
 			else:
 				texto = "[E] Subir ao acampamento"
 				_interacao = _usar_elevador.bind(_id_acampamento())
+				_interacao_pos = sala.elevador_pos
 		var extra := ideias.interacao_perto(melhor)
 		if not extra.is_empty():
 			texto = extra["texto"]
 			_interacao = extra["acao"]
+			_interacao_pos = extra.get("pos", jogador.position)
 		if not _alvo_fatal().is_empty():
 			texto = "[Clique] GOLPE FATAL"
 		if sala.def["tipo"] == "escada" and _interacao.is_null():
@@ -4842,11 +4933,34 @@ func _avisos() -> void:
 				if sala.inimigos.is_empty():
 					texto = "[E] romper o selo e descer"
 					_interacao = _descer
+					_interacao_pos = sala.pos_porta(lado)
 				else:
 					texto = "O guardião ainda vigia o selo."
+	var mao := _mouse_sobre_interacao()
+	if mao and texto.begins_with("[E]"):
+		texto = "[E / Clique]" + texto.substr(3)
+	if mao != _mouse_mao:
+		_mouse_mao = mao
+		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if mao else Input.CURSOR_ARROW)
 	_hud_aviso.text = texto
 	if not _inv_aberto and not _loja_aberta:
 		_mostrar_cartao(item_perto)
+
+
+## O ponteiro está em cima da coisa com que dá para interagir agora?
+func _mouse_sobre_interacao() -> bool:
+	if _interacao.is_null() or _interacao_pos == Vector3.INF or _auto or _acao_teste != "":
+		return false
+	var p := _ponto_mouse()
+	return Vector2(p.x - _interacao_pos.x, p.z - _interacao_pos.z).length() < 1.1
+
+
+## Clique em cima de NPC, fogueira, baú, item...: interage em vez de golpear.
+func _clique_interagir() -> bool:
+	if not _mouse_sobre_interacao() or _transicao or _morto or not _alvo_fatal().is_empty():
+		return false
+	_interacao.call()
+	return true
 
 
 func _dist_chao(p: Vector3) -> float:
@@ -5505,6 +5619,7 @@ func _atualizar_equipamento() -> void:
 		_visuais_equip.append(_malha_arma)
 	_malha_escudo = null
 	_escudo_no_braco = false
+	jogador.escudo_braco = false
 	if not _escudo().is_empty():
 		_escudo_no_braco = _escudo_ativo()
 		_malha_escudo = ModelosItens.prender_escudo(jogador, _escudo(), _escudo_no_braco)
@@ -5958,7 +6073,9 @@ func _unhandled_input(evento: InputEvent) -> void:
 		if _inv_aberto or _morto or _loja_aberta:
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
-			if mb.pressed:
+			if mb.pressed and _clique_interagir():
+				_clique_t = -1.0
+			elif mb.pressed:
 				_clique_t = 0.0
 			else:
 				_soltar_clique()

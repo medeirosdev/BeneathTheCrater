@@ -123,6 +123,9 @@ var duas_maos := false
 ## Base da arma na mão ("lanca", "espada"...): cada uma tem pose e golpes
 ## próprios (GolpesArmas). Vazio = animação genérica.
 var tipo_arma := ""
+## Escudo preso no braço esquerdo: na guarda é ele que sobe.
+var escudo_braco := false
+const GIRO_ESCUDO := -1.2
 ## Passo do combo do golpe atual (escolhe a animação da arma).
 var passo_golpe := 0
 ## Nó na mão direita que segura a arma (ModelosItens.prender): gira a arma
@@ -624,8 +627,9 @@ func _prontidao() -> void:
 	var c := _fase_passo if cadencia != 1.0 else _t * 7.0
 	var a := _passo
 	if arma == "arco":
-		_rot("braco_e", Vector3.RIGHT, -0.45 + sin(c) * 0.35 * a)
-		_rot("braco_e", Vector3.BACK, -0.12)
+		# arco baixo à frente, já meio em pé (pronto para puxar)
+		_rot("braco_e", Vector3.RIGHT, -0.85 + sin(c) * 0.2 * a)
+		_rot("braco_e", Vector3.BACK, -0.2)
 		return
 	if arma == "besta":
 		# besta baixa, as duas mãos nela, pronta para erguer
@@ -724,6 +728,17 @@ func _corte(p: float) -> void:
 
 ## Guarda: bolsa (ou braços) na frente do corpo.
 func _guarda(k: float) -> void:
+	if escudo_braco and _partes.has("braco_e"):
+		# o ESCUDO sobe na frente do corpo; a arma fica baixa, pronta
+		# antebraço atravessado na frente do peito: o escudo fica de frente
+		_rot("braco_e", Vector3.RIGHT, -1.5 * k)
+		_rot("braco_e", Vector3.BACK, GIRO_ESCUDO * k)
+		_rot("braco_d", Vector3.RIGHT, -0.35 * k)
+		_rot("braco_d", Vector3.BACK, -0.15 * k)
+		_rot("tronco", Vector3.UP, -0.25 * k)
+		_rot("tronco", Vector3.RIGHT, 0.12 * k)
+		_raiz.position.z -= 0.05 * k
+		return
 	if arma != "":
 		_rot("braco_d", Vector3.RIGHT, -1.35 * k)
 		_rot("braco_d", Vector3.BACK, 0.9 * k)

@@ -36,6 +36,8 @@ var mercador_pos := Vector3.INF
 var fogueira_pos := Vector3.INF
 ## Todas as fogueiras da sala (dá para sentar em qualquer uma).
 var fogueiras: Array[Vector3] = []
+## Caixotes de madeira que quebram com um golpe: {no, pos, ob, k}
+var caixotes: Array[Dictionary] = []
 ## Armadilhas: {tipo, pos, dir, fase} (a lógica fica em Armadilhas).
 var armadilhas: Array[Dictionary] = []
 var bioma: Dictionary
@@ -56,6 +58,14 @@ var _rng := RandomNumberGenerator.new()
 var _ocupadas: Dictionary = {}
 var _luzes_fogo: Array[OmniLight3D] = []
 var _chamas: Array[Node3D] = []
+## Chuva ou cinzas: as fogueiras apagam (e reacendem quando passa).
+var fogo_apagado := false
+var _fogo_k := 1.0
+var _fogo_luzes: Array[OmniLight3D] = []
+var _fogo_bases: Array[MeshInstance3D] = []
+static var _mat_fogo_molhado: StandardMaterial3D
+var _fogo_faiscas: Array[CPUParticles3D] = []
+var _fogo_fumaca: Array[CPUParticles3D] = []
 var _t := 0.0
 
 static var _malhas: Dictionary = {}
@@ -1328,7 +1338,7 @@ func abrir_bau(bau: Dictionary) -> Array[Dictionary]:
 	if bau["luz"]:
 		(bau["luz"] as Node3D).queue_free()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = hash([def["semente"], "bau", bau["indice"]])
+	rng.randomize()  # baús sorteiam na hora (RNG), não pela seed
 	var lista: Array[Dictionary] = []
 	var andar_n: int = def.get("andar", 1)
 	if bau["def"].get("so_armas", false):
@@ -1405,15 +1415,39 @@ func _prop(nome: String, c: Vector2i, raio: float) -> void:
 		raio = minf(raio, 0.38)
 	_ocupadas[c] = true
 	var p := centro_celula(c.x, c.y) + Vector3(_rng.randf_range(-0.4, 0.4), 0.2, _rng.randf_range(-0.4, 0.4))
-	_por(ModelosVoxel.obter(nome), p, _rng.randf_range(0, 360))
+	var rot := _rng.randf_range(0, 360)
+	if nome == "caixote":
+		var k := _n_caixotes
+		_n_caixotes += 1
+		if (def.get("caixotes_quebrados", []) as Array).has(k):
+			return
+		var ob := [Vector2(p.x, p.z), raio]
+		obstaculos.append(ob)
+		caixotes.append({"no": _por(ModelosVoxel.obter(nome), p, rot), "pos": Vector3(p.x, 0, p.z), "ob": ob, "k": k})
+		return
+	_por(ModelosVoxel.obter(nome), p, rot)
 	if raio > 0.0:
 		obstaculos.append([Vector2(p.x, p.z), raio])
+
+
+var _n_caixotes := 0
+
+
+## Quebra um caixote (fica quebrado se voltar à sala).
+func quebrar_caixote(cx: Dictionary) -> void:
+	caixotes.erase(cx)
+	obstaculos.erase(cx["ob"])
+	if is_instance_valid(cx["no"]):
+		(cx["no"] as Node).queue_free()
+	if not def.has("caixotes_quebrados"):
+		def["caixotes_quebrados"] = []
+	(def["caixotes_quebrados"] as Array).append(cx["k"])
 
 
 func _fogueira(p: Vector3) -> void:
 	fogueiras.append(p)
 	_ocupadas[_celula(p.x, p.z)] = true
-	_por(ModelosVoxel.obter("fogueira"), p + Vector3(0, 0.2, 0), 0.0)
+	_fogo_bases.append(_por(ModelosVoxel.obter("fogueira"), p + Vector3(0, 0.2, 0), 0.0))
 	_chamas.append(_por(ModelosVoxel.obter("chama"), p + Vector3(0, 0.3, 0), 0.0))
 	obstaculos.append([Vector2(p.x, p.z), 0.65])
 	var luz := OmniLight3D.new()
@@ -1425,7 +1459,24 @@ func _fogueira(p: Vector3) -> void:
 	luz.position = p + Vector3(0, 0.9, 0)
 	add_child(luz)
 	_luzes_fogo.append(luz)
+	_fogo_luzes.append(luz)
+	var fumaca := CPUParticles3D.new()
+	fumaca.position = p + Vector3(0, 0.5, 0)
+	fumaca.amount = 14
+	fumaca.lifetime = 2.2
+	fumaca.mesh = _cubo_brilhante(Color("#4a4a50"), 0.12, 0.0)
+	fumaca.direction = Vector3.UP
+	fumaca.spread = 12.0
+	fumaca.initial_velocity_min = 0.4
+	fumaca.initial_velocity_max = 0.8
+	fumaca.gravity = Vector3(0, 0.25, 0)
+	fumaca.scale_amount_min = 0.6
+	fumaca.scale_amount_max = 1.6
+	fumaca.emitting = false
+	add_child(fumaca)
+	_fogo_fumaca.append(fumaca)
 	var faisca := CPUParticles3D.new()
+	_fogo_faiscas.append(faisca)
 	faisca.position = p + Vector3(0, 0.7, 0)
 	faisca.amount = 20
 	faisca.lifetime = 1.8
@@ -1587,6 +1638,24 @@ func _process(delta: float) -> void:
 		var malha: Node3D = no.get_node("Malha")
 		malha.position.y = 0.3 + sin(_t * 2.2 + i) * 0.08
 		malha.rotation.y = _t * 1.4
+	var antes := _fogo_k
+	_fogo_k = move_toward(_fogo_k, 0.0 if fogo_apagado else 1.0, delta * 0.8)
 	for c in _chamas:
 		var n := sin(_t * 13.0) * 0.5 + sin(_t * 23.0) * 0.2
-		c.scale = Vector3(1.0 + n * 0.04, 1.0 + n * 0.1, 1.0 + n * 0.04)
+		c.scale = Vector3(1.0 + n * 0.04, 1.0 + n * 0.1, 1.0 + n * 0.04) * maxf(0.001, _fogo_k)
+		c.visible = _fogo_k > 0.02
+	for luz in _fogo_luzes:
+		luz.light_energy *= _fogo_k
+	if (antes > 0.5) != (_fogo_k > 0.5) or (antes == 1.0 and fogo_apagado) or (antes == 0.0 and not fogo_apagado):
+		for f in _fogo_faiscas:
+			f.emitting = not fogo_apagado
+		for f in _fogo_fumaca:
+			f.emitting = fogo_apagado
+		# brasas molhadas: sem brilho, madeira escura
+		if _mat_fogo_molhado == null:
+			_mat_fogo_molhado = StandardMaterial3D.new()
+			_mat_fogo_molhado.vertex_color_use_as_albedo = true
+			_mat_fogo_molhado.albedo_color = Color(0.45, 0.45, 0.5)
+			_mat_fogo_molhado.roughness = 0.35
+		for b in _fogo_bases:
+			b.material_override = _mat_fogo_molhado if _fogo_k < 0.5 else null

@@ -6,7 +6,7 @@ extends Node
 const EVENTOS := {
 	"nevasca": {"nome": "Nevasca", "modo": 1, "aviso": "Uma nevasca desce pela cratera  ·  inimigos enxergam menos", "fim": "A nevasca passa",
 		"pesos": {"gelo": 3, "cristal": 3, "abismo": 1, "ossuario": 1}},
-	"chuva": {"nome": "Chuva", "modo": 2, "aviso": "Chove dentro da cratera  ·  as salas alagam e os passos chapinham", "fim": "A chuva para e a água escorre",
+	"chuva": {"nome": "Chuva", "modo": 2, "aviso": "Chove dentro da cratera  ·  as fogueiras se apagam e as salas alagam", "fim": "A chuva para  ·  as fogueiras voltam a acender",
 		"pesos": {"floresta": 3, "ossuario": 2, "maquinas": 2, "gelo": 1, "cristal": 1, "abismo": 1}},
 	"tremor": {"nome": "Tremor", "modo": 7, "aviso": "A cratera treme  ·  pedras despencam do teto", "fim": "O chão se acalma",
 		"pesos": {"gelo": 1, "ossuario": 1, "floresta": 1, "brasa": 2, "maquinas": 2, "cristal": 2, "abismo": 1}},
@@ -185,7 +185,7 @@ func _iniciar_atual() -> void:
 		"almas": _almas.emitting = true
 		"tremor": m.tremer(0.6)
 		"eclipse": m.ideias.eclipse(true)
-		"cinzas":
+		"cinzas", "chuva":
 			if m._sentado:
 				m._levantar()
 

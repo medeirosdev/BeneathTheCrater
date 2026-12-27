@@ -155,7 +155,6 @@ Uma gema igual à que já está na arma sobe o nível (até III). Uma gema de ou
 - **Piso que desaba:** o gelo racha perto de você e cai. A cruz entre as portas nunca cai.
 - **Elevador sem engrenagem:** em metade dos andares com elevador, é preciso achar a engrenagem antes.
 - **Sala-espelho:** um reflexo seu sai do chão com a sua arma.
-- **Rio de lava congelada:** fogo derrete e abre passagem, gelo endurece de novo, e 3 golpes pesados também quebram.
 - **Câmara de eco:** cada passo que não é agachado acorda a sala.
 - **Mapa rasgado:** revela as salas secretas, e as paredes falsas brilham.
 

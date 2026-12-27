@@ -126,7 +126,7 @@ func preparar_andar(andar: Dictionary, semente: int, numero: int) -> void:
 		var tmp: Dictionary = comuns[i]
 		comuns[i] = comuns[j]
 		comuns[j] = tmp
-	var tipos := ["espelho", "lava", "eco", "mapa", "vagalumes", "desaba", "cristais", "eco", "lava"]
+	var tipos := ["espelho", "eco", "mapa", "vagalumes", "desaba", "cristais", "vagalumes"]
 	var k := 0
 	for s: Dictionary in comuns:
 		if k >= tipos.size():
@@ -626,14 +626,28 @@ func _montar_lava() -> void:
 	var estados: Dictionary = s.def["lava"]
 	var ao_longo_z: bool = s.w >= s.d
 	var n: int = s.d if ao_longo_z else s.w
+	# Nunca sobre o eixo das portas (quem entra cairia dentro do rio): desloca
+	# o rio para um dos lados do centro.
+	var meio: int = s.cx if ao_longo_z else s.cz
+	var largura: int = s.w if ao_longo_z else s.d
+	var desvio: int = maxi(2, largura / 4)
+	var linha: int = clampi(meio + (desvio if hash(str(s.def.get("id", ""))) % 2 == 0 else -desvio), 1, largura - 2)
+	if linha == meio:
+		linha = clampi(meio + 2, 1, largura - 2)
+	var pe: Vector3 = m.jogador.position
 	for k in n:
-		var c := Vector2i(s.cx, k) if ao_longo_z else Vector2i(k, s.cz)
+		var c := Vector2i(linha, k) if ao_longo_z else Vector2i(k, linha)
 		if not s.chao.has(c):
 			continue
 		var seg := {"c": c, "k": str(k), "pos": s.centro_celula(c.x, c.y), "z": ao_longo_z, "obst": [], "no": null, "batidas": 0}
 		_lava.append(seg)
-		_por_lava(seg, String(estados.get(seg["k"], "muro")))
-	m._mostrar_titulo("", "Um rio de lava congelada corta a sala. Fogo derrete; gelo endurece.")
+		var estado := String(estados.get(seg["k"], "muro"))
+		# segurança: nunca prender alguém dentro do muro
+		var sp: Vector3 = seg["pos"]
+		if estado == "muro" and Vector2(sp.x - pe.x, sp.z - pe.z).length() < 1.9:
+			estado = "passagem"
+		_por_lava(seg, estado)
+	m._mostrar_titulo("", "Um rio de lava congelada corta a sala. Fogo derrete; 3 golpes pesados quebram.")
 
 
 func _por_lava(seg: Dictionary, estado: String) -> void:
@@ -648,18 +662,24 @@ func _por_lava(seg: Dictionary, estado: String) -> void:
 	var no := Node3D.new()
 	var pos: Vector3 = seg["pos"]
 	if estado == "muro":
-		var obsidiana := _mat(Color("#1c1418"), 0.0, 0.4)
-		var brasa := _mat(Color("#ff4a12"), 2.2)
+		var obsidiana := _mat(Color("#4a2a2a"), 0.0, 0.3)
+		var brasa := _mat(Color("#ff5a14"), 4.0)
+		var poca := _mat(Color("#ff3a08"), 3.0)
+		# poça de lava brilhando embaixo de toda a faixa
+		_caixa(no, Vector3(1.9, 0.08, 1.9), Vector3(0, 0.36, 0), poca)
 		for i in 3:
 			var off := (i - 1) * 0.65
 			var lp := Vector3(0, 0, off) if seg["z"] else Vector3(off, 0, 0)
 			var alt := 0.9 + 0.25 * sin(i * 2.1 + pos.x)
-			_caixa(no, Vector3(0.9, alt, 0.9), lp + Vector3(0, 0.3 + alt * 0.5, 0), obsidiana)
-			_caixa(no, Vector3(0.92, 0.05, 0.6), lp + Vector3(0, 0.45 + alt * 0.4, 0), brasa)
+			_caixa(no, Vector3(0.8, alt, 0.8), lp + Vector3(0, 0.3 + alt * 0.5, 0), obsidiana)
+			# rachaduras de lava escorrendo pelos lados do bloco
+			_caixa(no, Vector3(0.84, 0.07, 0.84), lp + Vector3(0, 0.3 + alt * 0.35, 0), brasa)
+			_caixa(no, Vector3(0.84, 0.05, 0.84), lp + Vector3(0, 0.3 + alt * 0.75, 0), brasa)
+			_caixa(no, Vector3(0.5, 0.06, 0.5), lp + Vector3(0, 0.3 + alt, 0), brasa)
 			var ob := [Vector2(pos.x + lp.x, pos.z + lp.z), 0.6]
 			s.obstaculos.append(ob)
 			seg["obst"].append(ob)
-		_luz(no, Color("#ff5a1a"), 0.9, 2.6, 0.8)
+		_luz(no, Color("#ff5a1a"), 2.2, 3.4, 1.0)
 	else:
 		var frio := _mat(Color("#3a2a26"), 0.0, 0.9)
 		var veio := _mat(Color("#ff6a20"), 0.9)

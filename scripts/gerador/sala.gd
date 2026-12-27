@@ -410,7 +410,8 @@ func _entrada() -> void:
 	feixe.light_color = Color("#a9cfff")
 	feixe.light_energy = 8.0
 	feixe.light_volumetric_fog_energy = 2.5
-	feixe.shadow_enabled = true
+	# sem sombra: aponta reto para baixo, a sombra quase não aparecia e pesava
+	feixe.shadow_enabled = false
 	add_child(feixe)
 	var livres := _livres()
 	if not livres.is_empty():

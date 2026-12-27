@@ -124,7 +124,6 @@ var _hud_ajuda: Label
 var _ajuda_t := 25.0
 var _env: Environment
 var _efeitos: EfeitosTela
-var _sonda: ReflectionProbe
 var _efeitos_aquecidos := false
 ## Almas do Abismo: caem dos inimigos e despertam nós da árvore passiva.
 var almas := 0
@@ -1481,25 +1480,6 @@ func aplicar_graficos() -> void:
 	Visual.aplicar(_env)
 	if _efeitos:
 		_efeitos.aplicar_qualidade()
-	_sonda_reflexo()
-
-
-## Reflexo da sala inteira (chão polido, água, metal): uma sonda por sala.
-func _sonda_reflexo() -> void:
-	if is_instance_valid(_sonda):
-		_sonda.queue_free()
-	_sonda = null
-	if sala == null or Graficos.atual() < 2 or OS.get_environment("SEM_SONDA") != "":
-		return
-	_sonda = ReflectionProbe.new()
-	_sonda.size = Vector3(sala.w * 2.0 + 1.0, 6.0, sala.d * 2.0 + 1.0)
-	_sonda.position = Vector3(0, 1.5, 0)
-	_sonda.box_projection = true
-	_sonda.interior = true
-	_sonda.update_mode = ReflectionProbe.UPDATE_ONCE
-	_sonda.intensity = 0.8
-	_sonda.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
-	sala.add_child(_sonda)
 
 
 ## Desenha uma vez cada efeito (escondido sob o chão, durante o título do
@@ -1552,7 +1532,10 @@ func _medir(delta: float) -> void:
 		return
 	var luzes := get_tree().root.find_children("*", "Light3D", true, false).size()
 	var part := get_tree().root.find_children("*", "CPUParticles3D", true, false).size()
-	print("[perf] script %.2f ms/quadro" % (_perf_script / 1000.0 / _perf_n))
+	var rid := get_viewport().get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(rid, true)
+	print("[perf] script %.2f ms/quadro  gpu %.2f ms  cpu-render %.2f ms" % [_perf_script / 1000.0 / _perf_n,
+		RenderingServer.viewport_get_measured_render_time_gpu(rid), RenderingServer.viewport_get_measured_render_time_cpu(rid)])
 	_perf_script = 0
 	print("[perf] med %.1f ms  pior %.1f ms  fps %d  nós %d  luzes %d  partículas %d  draw %d  prims %dk  proc %.2f ms" % [
 		_perf_soma / _perf_n * 1000.0, _perf_pior * 1000.0, Engine.get_frames_per_second(),
@@ -2153,8 +2136,6 @@ func _posicionar_camera(delta: float) -> void:
 	var desejada := alvo + _folga_camera + off
 	_camera.position = _camera.position.lerp(desejada, minf(1.0, delta * 6.0))
 	_tremor = maxf(0.0, _tremor - delta * 2.5)
-	if _efeitos and _tremor > 0.5:
-		_efeitos.tranco = maxf(_efeitos.tranco, (_tremor - 0.5) * 0.8)
 	if _tremor > 0.0:
 		_camera.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _tremor * 0.15
 	_camera.look_at(_camera.position - off)
@@ -6346,8 +6327,9 @@ func _criar_ambiente() -> void:
 	lua.light_color = Color("#7f9fd8")
 	lua.light_energy = 0.15
 	lua.shadow_enabled = true
-	lua.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	lua.directional_shadow_max_distance = 32.0
+	# câmera de cima: uma divisão basta (metade das passadas de sombra)
+	lua.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	lua.directional_shadow_max_distance = 28.0
 	add_child(lua)
 	var neve := CPUParticles3D.new()
 	neve.amount = 250

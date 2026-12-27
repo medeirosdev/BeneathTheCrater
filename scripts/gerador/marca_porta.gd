@@ -53,19 +53,22 @@ static var _shader_nevoa: Shader
 func _parede_nevoa(cor: Color, forca: float) -> void:
 	if _shader_nevoa == null:
 		_shader_nevoa = load("res://assets/shaders/nevoa_porta.gdshader")
-	var mat := ShaderMaterial.new()
-	mat.shader = _shader_nevoa
-	mat.set_shader_parameter("cor", cor)
-	mat.set_shader_parameter("forca", forca)
-	mat.set_shader_parameter("semente", randf() * 50.0)
-	for k in 2:
+	# três véus em profundidades diferentes: parallax dá volume à cortina
+	var semente := randf() * 50.0
+	for k in 3:
+		var mat := ShaderMaterial.new()
+		mat.shader = _shader_nevoa
+		mat.set_shader_parameter("cor", cor)
+		mat.set_shader_parameter("forca", forca * [1.0, 0.85, 0.7][k])
+		mat.set_shader_parameter("semente", semente + k * 7.3)
+		mat.set_shader_parameter("camada", k / 2.0)
 		var q := QuadMesh.new()
-		q.size = Vector2(1.3, 2.35)
+		q.size = Vector2(1.4 - k * 0.06, 2.4)
 		var mi := MeshInstance3D.new()
 		mi.mesh = q
 		mi.material_override = mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mi.position = Vector3(0, 1.17, -0.05 + k * 0.22)
+		mi.position = Vector3(0, 1.2, -0.08 + k * 0.16)
 		add_child(mi)
 	var luz := OmniLight3D.new()
 	luz.light_color = cor

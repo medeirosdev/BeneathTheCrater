@@ -26,17 +26,28 @@ float sp_fbm(vec3 p) {
 // p = posição (mundo ou local), n = normal no mesmo espaço.
 // Devolve: x = variação de cor (-1..1), y = variação de rugosidade, e em
 // n_saida a normal com relevo (mesmo espaço de n).
+// O relevo sai das derivadas de tela (dFdx/dFdy) da altura: 4 ruídos por
+// pixel no lugar de 13 (antes eram 3 fbm extras só para o gradiente).
 vec2 sp_detalhe(vec3 p, vec3 n, out vec3 n_saida) {
 	float k = detalhe_superficie;
-	vec3 q = p * 7.0;
-	float base = sp_fbm(q);
-	float e = 0.06;
-	vec3 grad = vec3(sp_fbm(q + vec3(e, 0, 0)) - base, sp_fbm(q + vec3(0, e, 0)) - base, sp_fbm(q + vec3(0, 0, e)) - base) / e;
-	grad -= n * dot(grad, n);
+	if (k < 0.01) {
+		n_saida = n;
+		return vec2(0.0);
+	}
+	float base = sp_fbm(p * 7.0);
 	// chão (virado para cima) tem relevo bem marcado; paredes, mais leve
 	float chao = smoothstep(0.6, 0.9, n.y);
-	float forca = mix(0.05, 0.14, chao) * k;
-	n_saida = normalize(n - grad * forca);
+	float altura = base * mix(0.05, 0.14, chao) * k / 7.0;
+	vec3 dpdx = dFdx(p);
+	vec3 dpdy = dFdy(p);
+	vec3 r1 = cross(dpdy, n);
+	vec3 r2 = cross(n, dpdx);
+	float det = dot(dpdx, r1);
+	vec3 grad_sup = sign(det) * (dFdx(altura) * r1 + dFdy(altura) * r2);
+	n_saida = normalize(abs(det) * n - grad_sup);
+	if (any(isnan(n_saida))) {
+		n_saida = n;
+	}
 	float fino = sp_ruido(p * 31.0);
 	return vec2((base - 0.5) * 2.0 * k, (fino - 0.5) * k);
 }

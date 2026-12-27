@@ -13,6 +13,7 @@ const COR_AVISO := Color(1.0, 0.75, 0.25)
 const COR_ELEM := {
 	"fogo": Color(1.0, 0.45, 0.1), "gelo": Color(0.45, 0.85, 1.0),
 	"meteoro": Color(1.0, 0.35, 0.15), "abismo": Color(0.7, 0.3, 1.0), "": Color(1.0, 0.85, 0.5),
+	"agua": Color(0.3, 0.9, 0.85), "esporo": Color(0.8, 0.6, 1.0), "eletrico": Color(1.0, 0.3, 0.2),
 }
 const VEL_INVESTIDA := 9.0
 ## Campeões: inimigos de elite com um poder extra (nome, cor da aura).
@@ -140,6 +141,13 @@ func cor_afixo(e: Dictionary) -> Color:
 
 ## Chamado pela Exploracao quando o inimigo morre (afixo explosivo).
 func ao_morrer(e: Dictionary) -> void:
+	var fim: Dictionary = e.get("perfil", {}).get("ao_morrer", {})
+	if fim.has("divide"):
+		var onde: Vector3 = (e["rig"] as RigVoxel).position
+		for i in fim.get("n", 2):
+			m.invocar(fim["divide"], onde)
+	if fim.has("explode"):
+		_explodir_corpo(e, fim["explode"], fim.get("dano", 3), fim.get("elemento", "fogo"), fim.get("efeitos", {}))
 	if e.get("afixo", "") != "explosivo":
 		return
 	var rig: RigVoxel = e["rig"]
@@ -159,6 +167,23 @@ func ao_morrer(e: Dictionary) -> void:
 		Som.tocar("explosao_bolsa", centro, 0.0)
 		m.tremer(0.5)
 		_onda(centro, at))
+
+
+## Corpo que estoura (esporos, tanque de gás, barriga em brasa): marca no chão e explode.
+func _explodir_corpo(e: Dictionary, raio: float, dano: int, el: String, efeitos: Dictionary) -> void:
+	var centro := Vector3((e["rig"] as RigVoxel).position.x, 0, (e["rig"] as RigVoxel).position.z)
+	var marca := _marca_chao(centro, raio, 0.8, true)
+	get_tree().create_timer(0.8).timeout.connect(func():
+		if is_instance_valid(marca):
+			marca.queue_free()
+		if m.sala == null or m._morto:
+			return
+		if _dist_jogador(centro) <= raio:
+			m.receber_golpe({"dano": maxi(1, ceili(dano * e["mult_dano"])), "perigo": true, "origem": centro,
+				"dono": e, "tipo": "area_proprio", "elemento": el, "lento": 0.0, "efeitos": efeitos})
+		m._explosao(centro + Vector3(0, 0.5, 0), [el], 1.1)
+		Som.tocar("explosao_bolsa", centro, -3.0)
+		m.tremer(0.3))
 
 
 func limpar() -> void:
@@ -977,6 +1002,7 @@ func _acertar(e: Dictionary, at: Dictionary) -> String:
 		"tipo": at["tipo"],
 		"elemento": at.get("elemento", ""),
 		"lento": at.get("lento", 0.0),
+		"efeitos": at.get("efeitos", {}),
 	}
 	if e.get("afixo", "") == "gelido":
 		g["lento"] = maxf(g["lento"], 1.6)
@@ -1230,7 +1256,7 @@ func _disparar(e: Dictionary, at: Dictionary, desvio: float) -> void:
 	projeteis.append({
 		"no": no, "vel": dir * at["vel"], "dano": maxi(1, ceili(at["dano"] * e["mult_dano"])), "dono": e,
 		"elemento": el, "lento": at.get("lento", 0.0), "perigo": at.get("perigo", false),
-		"teleguiado": at.get("teleguiado", 0.0), "vida": 4.5, "refletido": false, "raio": 0.45 * maxf(1.0, tam * 0.8),
+		"teleguiado": at.get("teleguiado", 0.0), "vida": 4.5, "refletido": false, "efeitos": at.get("efeitos", {}), "raio": 0.45 * maxf(1.0, tam * 0.8),
 	})
 	Som.tocar("projetil_" + (el if el in ["fogo", "gelo"] else "lanca"), origem, -3.0)
 
@@ -1265,7 +1291,7 @@ func _projeteis(delta: float) -> void:
 		if _dist_jogador(chao) < p["raio"]:
 			var g := {
 				"dano": p["dano"], "perigo": p["perigo"], "origem": pos - vel.normalized(), "dono": p["dono"],
-				"tipo": "projetil", "elemento": p["elemento"], "lento": p["lento"],
+				"tipo": "projetil", "elemento": p["elemento"], "lento": p["lento"], "efeitos": p.get("efeitos", {}),
 			}
 			var r: String = m.receber_golpe(g)
 			match r:

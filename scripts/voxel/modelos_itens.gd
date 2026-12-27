@@ -14,7 +14,7 @@ static var _cache: Dictionary = {}
 
 
 static func malha(item: Dictionary) -> ArrayMesh:
-	var chave := "%s|%s|%d|%s" % [item["base"], item["material"], item["raridade"], item.get("unico", false)]
+	var chave := "%s|%s|%d|%s|%d" % [item["base"], item["material"], item["raridade"], item.get("unico", false), item.get("nivel", 0)]
 	if not _cache.has(chave):
 		_cache[chave] = _criar(item)
 	return _cache[chave]
@@ -91,6 +91,21 @@ static func escala_chao(item: Dictionary) -> float:
 	return 1.0
 
 
+## Gema lapidada: octaedro de voxels com faces claras e núcleo brilhante.
+static func _gema_item(cor: Color, nivel: int) -> ArrayMesh:
+	var v := VoxelBuilder.new(0.045)
+	var r := 3 + nivel
+	for x in range(-r, r + 1):
+		for y in range(-r - 2, r + 3):
+			for z in range(-r, r + 1):
+				var d := absf(x) + absf(z) + absf(y) * 0.75
+				if d <= r:
+					var face := d > r - 1.2
+					var c := cor.lightened(0.35) if face and y > 0 else (cor.darkened(0.2) if face else cor)
+					v.por(Vector3i(x, y + r + 3, z), c, 2.2 if not face else 0.6, 0.05)
+	return v.construir()
+
+
 static func _criar(item: Dictionary) -> ArrayMesh:
 	var base: String = item["base"]
 	var r: int = item["raridade"]
@@ -105,6 +120,8 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 	var cat := Itens.categoria(item)
 	if cat == "essencia":
 		return ModelosVoxel.obter("item_" + base)
+	if cat == "gema":
+		return _gema_item(Itens.GEMAS[Itens.BASES[base]["elemento"]]["cor"], int(item.get("nivel", 1)))
 	var v := VoxelBuilder.new(0.1 if cat == "capacete" else 0.045)
 	if cat == "consumivel":
 		_consumivel(v, base)

@@ -13,6 +13,8 @@ signal destacado(secao: int, indice: int)
 signal escolhido(secao: int, indice: int)
 
 const TAM_SLOT := 88
+## Tamanho do espaço (o inventário usa menor para caber a mochila).
+var tam_slot := TAM_SLOT
 
 var secoes: Array = []
 var sel_secao := 0
@@ -157,14 +159,14 @@ func _limitar() -> void:
 
 func _slot(si: int, i: int, it: Dictionary, sec: Dictionary) -> Control:
 	var slot := PanelContainer.new()
-	slot.custom_minimum_size = Vector2(TAM_SLOT, TAM_SLOT + (18 if sec.has("precos") else 0))
+	slot.custom_minimum_size = Vector2(tam_slot, tam_slot + (18 if sec.has("precos") else 0))
 	slot.mouse_filter = Control.MOUSE_FILTER_STOP
 	var caixa := VBoxContainer.new()
 	caixa.add_theme_constant_override("separation", 0)
 	caixa.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	slot.add_child(caixa)
 	var fundo := Control.new()
-	fundo.custom_minimum_size = Vector2(TAM_SLOT - 8, TAM_SLOT - 8)
+	fundo.custom_minimum_size = Vector2(tam_slot - 8, tam_slot - 8)
 	fundo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	caixa.add_child(fundo)
 	if not it.is_empty():
@@ -182,7 +184,7 @@ func _slot(si: int, i: int, it: Dictionary, sec: Dictionary) -> Control:
 		fundo.add_child(r)
 	if it.has("_tag"):
 		var tag := EstiloUI.rotulo(it["_tag"], 12, EstiloUI.AMBAR)
-		tag.position = Vector2(2, TAM_SLOT - 28)
+		tag.position = Vector2(2, tam_slot - 28)
 		fundo.add_child(tag)
 	var precos: Array = sec.get("precos", [])
 	if sec.has("precos"):
@@ -195,7 +197,7 @@ func _slot(si: int, i: int, it: Dictionary, sec: Dictionary) -> Control:
 				cor = Color("#ff6a5a")
 		var lp := EstiloUI.rotulo(txt, 15, cor)
 		lp.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lp.custom_minimum_size = Vector2(TAM_SLOT - 8, 18)
+		lp.custom_minimum_size = Vector2(tam_slot - 8, 18)
 		caixa.add_child(lp)
 	slot.set_meta("item", it)
 	slot.mouse_entered.connect(func():

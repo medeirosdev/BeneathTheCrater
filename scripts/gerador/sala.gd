@@ -18,6 +18,8 @@ var cz: int
 var chao: Dictionary = {}
 ## Obstáculos circulares: [Vector2(x, z), raio]
 var obstaculos: Array = []
+## Dinâmicas do bioma nesta sala: {tipo, pos, raio, no}. Ver Biomas "zonas".
+var zonas: Array[Dictionary] = []
 ## Inimigos vivos: {rig, indice, nome, hp, recarga}
 var inimigos: Array[Dictionary] = []
 ## Itens no chão: {item (o dicionário salvo em def), no, pos}
@@ -32,6 +34,8 @@ var moedas_chao: Array[Dictionary] = []
 var mercador_pos := Vector3.INF
 ## Fogueira do acampamento (descanso); Vector3.INF se não houver.
 var fogueira_pos := Vector3.INF
+## Todas as fogueiras da sala (dá para sentar em qualquer uma).
+var fogueiras: Array[Vector3] = []
 ## Armadilhas: {tipo, pos, dir, fase} (a lógica fica em Armadilhas).
 var armadilhas: Array[Dictionary] = []
 var bioma: Dictionary
@@ -103,8 +107,11 @@ func montar(definicao: Dictionary) -> void:
 		"arena": _arena()
 		"tesouro": _tesouro()
 		"forja": _forja()
+		"relicario": _relicario()
 	if def["tipo"] in ["salao", "cripta", "cristais", "arena", "forja"] and w * d >= 40:
 		_variacao()
+	_decor()
+	_criar_zonas()
 	_tinta = Color(0, 0, 0, 0)
 	_evento()
 	_gelo_fino()
@@ -170,6 +177,18 @@ func pode_andar(p: Vector3, raio: float, flutua := false) -> bool:
 		if q.distance_to(ob[0]) < ob[1] + raio:
 			return false
 	return true
+
+
+## Empurra um ponto para fora dos obstáculos redondos (para deslizar em volta).
+func desviar_obstaculos(p: Vector3, raio: float) -> Vector3:
+	var q := Vector2(p.x, p.z)
+	for ob in obstaculos:
+		var dq: Vector2 = q - ob[0]
+		var minimo: float = ob[1] + raio + 0.01
+		var dist := dq.length()
+		if dist < minimo:
+			q = ob[0] + (dq / dist if dist > 0.001 else Vector2.RIGHT) * minimo
+	return Vector3(q.x, p.y, q.y)
 
 
 ## Caminho (lista de pontos) de `de` até `ate` numa grade de 0.5 m, por BFS.
@@ -487,6 +506,27 @@ func _abismo() -> void:
 	add_child(brasas)
 
 
+## Relicário: sala de recompensa sem inimigos. Velas, ossos de oferenda,
+## colunas nos cantos e um braseiro para sentar.
+func _relicario() -> void:
+	for c in [Vector2i(0, 0), Vector2i(w - 1, 0), Vector2i(0, d - 1), Vector2i(w - 1, d - 1)]:
+		if chao.has(c):
+			_ocupadas[c] = true
+			var p := centro_celula(c.x, c.y)
+			_por(ModelosVoxel.obter("pilar"), p, 0.0)
+			obstaculos.append([Vector2(p.x, p.z), 0.5])
+	_fogueira(centro_celula(cx, cz) + Vector3(0, 0, 0.9))
+	var livres := _livres()
+	for k in mini(livres.size(), 6):
+		_prop(["velas", "ossos", "velas"][k % 3], livres[k], 0.0)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#c9a0ff")
+	luz.light_energy = 1.4
+	luz.omni_range = 9.0
+	luz.position = centro_celula(cx, cz) + Vector3(0, 2.6, 0)
+	add_child(luz)
+
+
 func _acampamento() -> void:
 	var fogo := centro_celula(cx, cz) + Vector3(-0.9, 0, -0.9)
 	_fogueira(fogo)
@@ -649,6 +689,141 @@ func _variacao() -> void:
 				obstaculos.append([Vector2(p.x, p.z), 0.5])
 				var lado := Vector3(_rng.randf_range(-0.7, 0.7), 0.2, _rng.randf_range(-0.7, 0.7))
 				_por(ModelosVoxel.obter("ossos" if _rng.randf() < 0.5 else "caixote"), p + lado, _rng.randf_range(0, 360))
+
+
+## Enfeites do bioma: os grandes travam (cobertura), os pequenos dá para pisar.
+const DECOR_SOLIDO := {"cogumelo_gigante": 0.55, "barril": 0.38, "console": 0.55, "canos": 0.4, "viga": 0.25}
+
+
+func _decor() -> void:
+	var lista: Array = bioma.get("decor", [])
+	if lista.is_empty() or def["tipo"] == "entrada":
+		return
+	var livres := _livres()
+	_embaralhar(livres)
+	var n := 2 + (w * d) / 22
+	var postos := 0
+	for c: Vector2i in livres:
+		if postos >= n:
+			break
+		var p := centro_celula(c.x, c.y) + Vector3(_rng.randf_range(-0.5, 0.5), 0, _rng.randf_range(-0.5, 0.5))
+		if not _longe_das_chegadas(p, 2.4):
+			continue
+		var nome: String = lista[_rng.randi() % lista.size()]
+		var raio: float = DECOR_SOLIDO.get(nome, 0.0)
+		if raio > 0.0:
+			# sólidos só onde sobra espaço em volta (nunca fecham passagem)
+			var vizinhos := 0
+			for o in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
+				if chao.has(c + o) and not _ocupadas.has(c + o):
+					vizinhos += 1
+			if vizinhos < 4:
+				continue
+			_ocupadas[c] = true
+			obstaculos.append([Vector2(p.x, p.z), raio])
+		var mi := _por(ModelosVoxel.obter(nome), p + Vector3(0, 0.2, 0), _rng.randf_range(0, 360))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if raio == 0.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		postos += 1
+
+
+func _criar_zonas() -> void:
+	var tipos: Array = bioma.get("zonas", [])
+	if tipos.is_empty() or def["tipo"] in ["entrada", "acampamento"]:
+		return
+	var livres := _livres()
+	_embaralhar(livres)
+	for tipo: String in tipos:
+		var n := 1
+		match tipo:
+			"esporos": n = 1 + (w * d) / 45
+			"rasa": n = 2 + (w * d) / 40
+			"goteira": n = 1 + (w * d) / 50
+			"holofote": n = 1 if def["inimigos"].size() > 0 else 0
+		for i in n:
+			if livres.is_empty():
+				break
+			var c: Vector2i = livres.pop_back()
+			var p := centro_celula(c.x, c.y)
+			if not _longe_das_chegadas(p, 2.2) and tipo != "holofote":
+				continue
+			var z := {"tipo": tipo, "pos": p, "raio": 1.5, "t": _rng.randf() * 6.0}
+			match tipo:
+				"esporos": z["no"] = _nuvem_esporos(p)
+				"rasa":
+					z["raio"] = 1.3
+					var agua := _agua(Vector2(2.6, 2.6))
+					agua.position = p + Vector3(0, 0.22, 0)
+					add_child(agua)
+					z["no"] = agua
+				"goteira": z["no"] = _goteira(p)
+				"holofote":
+					z["raio"] = 1.2
+					z["centro"] = centro_celula(cx, cz)
+					z["giro"] = minf(w, d) * 0.6
+					z["no"] = _holofote()
+			zonas.append(z)
+
+
+func _nuvem_esporos(p: Vector3) -> Node3D:
+	var nuvem := CPUParticles3D.new()
+	nuvem.amount = 40
+	nuvem.lifetime = 4.0
+	nuvem.preprocess = 4.0
+	nuvem.position = p + Vector3(0, 0.8, 0)
+	nuvem.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	nuvem.emission_sphere_radius = 1.4
+	nuvem.direction = Vector3.UP
+	nuvem.spread = 180.0
+	nuvem.gravity = Vector3(0, 0.05, 0)
+	nuvem.initial_velocity_min = 0.05
+	nuvem.initial_velocity_max = 0.2
+	nuvem.scale_amount_min = 0.6
+	nuvem.scale_amount_max = 1.6
+	nuvem.mesh = _cubo_brilhante(Color("#c9a8ff"), 0.07, 2.0)
+	add_child(nuvem)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#b08aff")
+	luz.light_energy = 0.7
+	luz.omni_range = 2.6
+	luz.position = p + Vector3(0, 1.0, 0)
+	luz.shadow_enabled = false
+	add_child(luz)
+	return nuvem
+
+
+func _goteira(p: Vector3) -> Node3D:
+	var pingo := CPUParticles3D.new()
+	pingo.amount = 6
+	pingo.lifetime = 1.0
+	pingo.position = p + Vector3(0, 3.0, 0)
+	pingo.direction = Vector3.DOWN
+	pingo.spread = 4.0
+	pingo.gravity = Vector3(0, -9.0, 0)
+	pingo.initial_velocity_min = 0.2
+	pingo.initial_velocity_max = 0.4
+	pingo.mesh = _cubo_brilhante(Color("#bfe6f7"), 0.03, 1.5)
+	add_child(pingo)
+	return pingo
+
+
+func _holofote() -> Node3D:
+	var luz := SpotLight3D.new()
+	luz.light_color = Color("#fff4c0")
+	luz.light_energy = 9.0
+	luz.spot_range = 9.0
+	luz.spot_angle = 11.0
+	luz.light_volumetric_fog_energy = 2.5
+	luz.shadow_enabled = false
+	luz.position = Vector3(0, 6.0, 0)
+	add_child(luz)
+	return luz
+
+
+## Ponto no chão iluminado agora pelo holofote (a luz gira em volta do centro).
+func ponto_holofote(z: Dictionary) -> Vector3:
+	var ang: float = z["t"] * 0.55
+	var c: Vector3 = z["centro"]
+	return c + Vector3(cos(ang) * z["giro"], 0, sin(ang * 1.3) * z["giro"] * 0.8)
 
 
 func _armadilhas() -> void:
@@ -1054,6 +1229,8 @@ func _mostrar_item(item: Dictionary) -> void:
 	var cor := Itens.cor_raridade(r)
 	if Itens.categoria(item) == "essencia":
 		cor = Bolsa.ELEMENTOS[item["stats"].keys()[0]]["cor"]
+	elif Itens.categoria(item) == "gema":
+		cor = Itens.GEMAS[item["elemento"]]["cor"]
 	var no := Node3D.new()
 	no.position = pos
 	add_child(no)
@@ -1145,8 +1322,15 @@ func abrir_bau(bau: Dictionary) -> Array[Dictionary]:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([def["semente"], "bau", bau["indice"]])
 	var lista: Array[Dictionary] = []
-	for i in 1 + (1 if rng.randf() < 0.45 else 0) + (1 if bau["def"]["bonus"] >= 2 else 0):
-		lista.append(Itens.gerar(rng, def.get("andar", 1), bau["def"]["bonus"]))
+	var andar_n: int = def.get("andar", 1)
+	if bau["def"].get("so_armas", false):
+		for i in 2:
+			lista.append(Itens.gerar(rng, andar_n, bau["def"]["bonus"] + 1, Itens.base_aleatoria(rng, "arma")))
+	else:
+		for i in 1 + (1 if rng.randf() < 0.45 else 0) + (1 if bau["def"]["bonus"] >= 2 else 0):
+			lista.append(Itens.gerar(rng, andar_n, bau["def"]["bonus"]))
+	if bau["def"].get("gema", false):
+		lista.append(Itens.gema_aleatoria(rng, andar_n))
 	return lista
 
 
@@ -1202,7 +1386,15 @@ func _longe_das_chegadas(p: Vector3, minimo: float) -> bool:
 	return true
 
 
+## Restos pequenos (ossos, velas, moedas) não travam ninguém: dá para passar por cima.
+const PROPS_ANDAVEIS := ["ossos", "velas", "saco_moedas"]
+
+
 func _prop(nome: String, c: Vector2i, raio: float) -> void:
+	if nome in PROPS_ANDAVEIS:
+		raio = 0.0
+	elif nome == "caixote":
+		raio = minf(raio, 0.38)
 	_ocupadas[c] = true
 	var p := centro_celula(c.x, c.y) + Vector3(_rng.randf_range(-0.4, 0.4), 0.2, _rng.randf_range(-0.4, 0.4))
 	_por(ModelosVoxel.obter(nome), p, _rng.randf_range(0, 360))
@@ -1211,6 +1403,7 @@ func _prop(nome: String, c: Vector2i, raio: float) -> void:
 
 
 func _fogueira(p: Vector3) -> void:
+	fogueiras.append(p)
 	_ocupadas[_celula(p.x, p.z)] = true
 	_por(ModelosVoxel.obter("fogueira"), p + Vector3(0, 0.2, 0), 0.0)
 	_chamas.append(_por(ModelosVoxel.obter("chama"), p + Vector3(0, 0.3, 0), 0.0))
@@ -1361,7 +1554,19 @@ static func _agua(tamanho: Vector2) -> MeshInstance3D:
 	return mi
 
 
+func _atualizar_holofotes(delta: float) -> void:
+	for z in zonas:
+		if z["tipo"] != "holofote":
+			continue
+		z["t"] += delta
+		var luz: SpotLight3D = z["no"]
+		var alvo := ponto_holofote(z)
+		luz.position = Vector3(z["centro"].x, 6.0, z["centro"].z)
+		luz.look_at(alvo, Vector3.FORWARD)
+
+
 func _process(delta: float) -> void:
+	_atualizar_holofotes(delta)
 	_t += delta
 	for i in _luzes_fogo.size():
 		var luz := _luzes_fogo[i]

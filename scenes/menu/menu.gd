@@ -402,6 +402,10 @@ func _unhandled_input(e: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if _camera == null:
+		set_process(false)
+		push_error("Menu não montou. Rode ./jogar.sh (ou godot --headless --path . --import) uma vez.")
+		return
 	_t += delta
 	var ang := 0.6 + sin(_t * 0.08) * 0.35
 	var alvo := Vector3(0.6, 0.9, 0)

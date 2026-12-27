@@ -9,9 +9,11 @@ Poucos são escolhidos para descer e descobrir o que há no fundo. Você é um d
 ![Menu](capturas/menu.png)
 
 ## Como jogar
+Precisa do Godot 4.8 (versão normal serve; não usa C#).
 ```bash
-godot --path .
+./jogar.sh          # Linux/macOS  (Windows: jogar.bat)
 ```
+Na primeira vez, e depois de um `git pull` que traga assets novos, o script importa os recursos (`godot --headless --path . --import`). Sem isso o Godot não conhece as classes do projeto e o menu abre quebrado. Para forçar: `./jogar.sh --reimportar`.
 Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com seed** repete um mapa (números ou palavras viram seed).
 
 | Comando | Ação |

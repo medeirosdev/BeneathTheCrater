@@ -31,12 +31,39 @@ const INFO := {
 	# Entidades
 	"eco_perdido": {"titulo": "Eco Perdido", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.8, "morte": M.DESINTEGRAR, "cor": Color("#9ff0ff")},
 	"olho_abismo": {"titulo": "Olho do Abismo", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.7, "morte": M.DESINTEGRAR, "cor": Color("#ffb02e")},
-	"forjador_brasa": {"titulo": "O Forjador de Brasa", "grupo": "Golens", "loc": L.BIPEDE, "vel": 0.55, "morte": M.DESMORONAR, "cor": Color("#ff6a2a")},
+	"forjador_brasa": {"titulo": "O Forjador da Fenda", "grupo": "Golens", "loc": L.BIPEDE, "vel": 0.55, "morte": M.DESMORONAR, "cor": Color("#ff6a2a")},
 	"rainha_cristal": {"titulo": "A Rainha de Cristal", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 0.8, "morte": M.EXPLODIR, "cor": Color("#8fe3ff")},
 	"coisa_abismo": {"titulo": "A Coisa do Abismo", "grupo": "Entidades", "loc": L.FLUTUANTE, "vel": 0.6, "morte": M.DESINTEGRAR, "cor": Color("#b06aff")},
 	"mimico": {"titulo": "Mímico", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 1.1, "morte": M.DESMONTAR, "cor": Color("#ffc65a")},
 	"explorador_corrompido": {"titulo": "O Corrompido", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 1.0, "morte": M.EXPLODIR, "cor": Color("#b06aff")},
 	"explorador_caido": {"titulo": "Explorador Caído", "grupo": "Entidades", "loc": L.BIPEDE, "vel": 0.6, "morte": M.DESMONTAR, "cor": Color("#ff5a3a")},
+	# --- Camada 1 · Anel da Escarcha
+	"vigia_congelado": {"titulo": "Vigia Congelado", "grupo": "Escarcha", "loc": L.BIPEDE, "vel": 0.8, "morte": M.DESMONTAR, "cor": Color("#8fe3ff")},
+	"cao_geada": {"titulo": "Cão-de-Geada", "grupo": "Escarcha", "loc": L.ARANHA, "vel": 1.5, "morte": M.EXPLODIR, "cor": Color("#8fe3ff")},
+	"carregador_corrente": {"titulo": "Carregador de Corrente", "grupo": "Escarcha", "loc": L.BIPEDE, "vel": 0.8, "morte": M.DESMONTAR, "cor": Color("#ff5a3a")},
+	"carcereiro": {"titulo": "O Carcereiro do Primeiro Selo", "grupo": "Escarcha", "loc": L.BIPEDE, "vel": 0.55, "duplo": true, "morte": M.DESMORONAR, "cor": Color("#ffb040")},
+	# --- Camada 1 · Ossuário Submerso
+	"afogado_escafandro": {"titulo": "Afogado de Escafandro", "grupo": "Ossuário", "loc": L.BIPEDE, "vel": 0.6, "morte": M.DESMONTAR, "cor": Color("#3fe0b0")},
+	"sanguessuga_lanterna": {"titulo": "Sanguessuga-Lanterna", "grupo": "Ossuário", "loc": L.FLUTUANTE, "vel": 1.2, "morte": M.DESINTEGRAR, "cor": Color("#ffe08a")},
+	"sacerdote_mare": {"titulo": "Sacerdote da Maré", "grupo": "Ossuário", "loc": L.BIPEDE, "vel": 0.9, "morte": M.DESINTEGRAR, "cor": Color("#5ae8ff")},
+	"leviata_cisterna": {"titulo": "Leviatã da Cisterna", "grupo": "Ossuário", "loc": L.FLUTUANTE, "vel": 0.6, "morte": M.DESINTEGRAR, "cor": Color("#3fe0b0")},
+	# --- Camada 2 · Floresta Pálida
+	"hospedeiro_esporulado": {"titulo": "Hospedeiro Esporulado", "grupo": "Floresta", "loc": L.BIPEDE, "vel": 0.55, "morte": M.EXPLODIR, "cor": Color("#c9a8ff")},
+	"louva_deus_raiz": {"titulo": "Louva-a-Deus de Raiz", "grupo": "Floresta", "loc": L.BIPEDE, "vel": 1.4, "morte": M.DESMONTAR, "cor": Color("#c9a8ff")},
+	"bolha_mae": {"titulo": "Bolha-Mãe", "grupo": "Floresta", "loc": L.FLUTUANTE, "vel": 0.6, "morte": M.EXPLODIR, "cor": Color("#c9a8ff")},
+	"bolha_cria": {"titulo": "Cria de Bolha", "grupo": "Floresta", "loc": L.FLUTUANTE, "vel": 1.3, "morte": M.EXPLODIR, "cor": Color("#c9a8ff")},
+	"besouro_cova": {"titulo": "Besouro-Cova", "grupo": "Floresta", "loc": L.ARANHA, "vel": 0.9, "morte": M.EXPLODIR, "cor": Color("#ff9a3a")},
+	"mae_palida": {"titulo": "A Mãe Pálida", "grupo": "Floresta", "loc": L.BIPEDE, "vel": 0.45, "duplo": true, "morte": M.DESMORONAR, "cor": Color("#c9a8ff")},
+	# --- Camada 2 · Minas de Brasa
+	"fundidor_cego": {"titulo": "Fundidor Cego", "grupo": "Brasa", "loc": L.BIPEDE, "vel": 0.7, "morte": M.DESMONTAR, "cor": Color("#ff6a1a")},
+	"rato_escoria": {"titulo": "Rato-de-Escória", "grupo": "Brasa", "loc": L.ARANHA, "vel": 2.0, "morte": M.EXPLODIR, "cor": Color("#ff6a1a")},
+	"automato_britadeira": {"titulo": "Autômato-Britadeira", "grupo": "Brasa", "loc": L.BIPEDE, "vel": 0.7, "duplo": true, "morte": M.DESMORONAR, "cor": Color("#ffc42a")},
+	# --- Camada 2 · Poço das Máquinas
+	"drone_holofote": {"titulo": "Drone-Holofote", "grupo": "Máquinas", "loc": L.FLUTUANTE, "vel": 1.0, "morte": M.EXPLODIR, "cor": Color("#ff3a2a")},
+	"soldador_corrompido": {"titulo": "Soldador Corrompido", "grupo": "Máquinas", "loc": L.BIPEDE, "vel": 0.8, "morte": M.EXPLODIR, "cor": Color("#7ad8ff")},
+	"torreta_aranha": {"titulo": "Torreta-Aranha", "grupo": "Máquinas", "loc": L.ARANHA, "vel": 0.9, "morte": M.EXPLODIR, "cor": Color("#ff3a2a")},
+	"operario_sombra": {"titulo": "Operário-Sombra", "grupo": "Máquinas", "loc": L.BIPEDE, "vel": 1.3, "morte": M.DESMONTAR, "cor": Color("#ffc42a")},
+	"protocolo_selo_zero": {"titulo": "Protocolo Selo-Zero", "grupo": "Máquinas", "loc": L.ARANHA, "vel": 0.6, "morte": M.EXPLODIR, "cor": Color("#fff4c0")},
 }
 
 # Paleta compartilhada
@@ -82,6 +109,28 @@ static func builder(nome: String) -> VoxelBuilder:
 		"rainha_cristal": return rainha_cristal()
 		"coisa_abismo": return coisa_abismo()
 		"mimico": return mimico()
+		"vigia_congelado": return CriaturasCamadas.vigia_congelado()
+		"cao_geada": return CriaturasCamadas.cao_geada()
+		"carregador_corrente": return CriaturasCamadas.carregador_corrente()
+		"carcereiro": return CriaturasCamadas.carcereiro()
+		"afogado_escafandro": return CriaturasCamadas.afogado_escafandro()
+		"sanguessuga_lanterna": return CriaturasCamadas.sanguessuga_lanterna()
+		"sacerdote_mare": return CriaturasCamadas.sacerdote_mare()
+		"leviata_cisterna": return CriaturasCamadas.leviata_cisterna()
+		"hospedeiro_esporulado": return CriaturasCamadas.hospedeiro_esporulado()
+		"louva_deus_raiz": return CriaturasCamadas.louva_deus_raiz()
+		"bolha_mae": return CriaturasCamadas.bolha_mae()
+		"bolha_cria": return CriaturasCamadas.bolha_cria()
+		"besouro_cova": return CriaturasCamadas.besouro_cova()
+		"mae_palida": return CriaturasCamadas.mae_palida()
+		"fundidor_cego": return CriaturasCamadas.fundidor_cego()
+		"rato_escoria": return CriaturasCamadas.rato_escoria()
+		"automato_britadeira": return CriaturasCamadas.automato_britadeira()
+		"drone_holofote": return CriaturasCamadas.drone_holofote()
+		"soldador_corrompido": return CriaturasCamadas.soldador_corrompido()
+		"torreta_aranha": return CriaturasCamadas.torreta_aranha()
+		"operario_sombra": return CriaturasCamadas.operario_sombra()
+		"protocolo_selo_zero": return CriaturasCamadas.protocolo_selo_zero()
 	push_error("Criatura desconhecida: %s" % nome)
 	return VoxelBuilder.new(S)
 

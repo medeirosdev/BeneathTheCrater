@@ -73,6 +73,16 @@ static func criar(nome: String) -> ArrayMesh:
 		"sarcofago_aberto": return sarcofago(true)
 		"velas": return velas()
 		"ossos": return ossos()
+		"lanterna_apagada": return DecorBiomas.lanterna_apagada()
+		"viga": return DecorBiomas.viga()
+		"musgo": return DecorBiomas.musgo()
+		"cogumelo_gigante": return DecorBiomas.cogumelo_gigante()
+		"cogumelos": return DecorBiomas.cogumelos()
+		"raizes": return DecorBiomas.raizes()
+		"barril": return DecorBiomas.barril()
+		"trilho": return DecorBiomas.trilho()
+		"console": return DecorBiomas.console()
+		"canos": return DecorBiomas.canos()
 		"corda": return corda()
 		"item_brasa_viva": return item_brasa_viva()
 		"item_cristal_gelo": return item_cristal_gelo()
@@ -120,22 +130,52 @@ static func chao_pedra(semente: int) -> ArrayMesh:
 
 
 static func _chao(semente: int) -> VoxelBuilder:
+	# Lajes planas e largas: cada quadrante de 1 m vira uma laje inteira,
+	# duas meias ou quatro quartos. O rejunte fica rebaixado e é simétrico
+	# (linhas em 0/9/10/19 e 4/5 dentro do quadrante), então o piso continua
+	# casando quando a peça é girada.
 	var v := VoxelBuilder.new(S)
+	var divisao := {}
+	for qx in 2:
+		for qz in 2:
+			var r := VoxelBuilder.aleatorio(Vector3i(qx, 7, qz), semente)
+			divisao[Vector2i(qx, qz)] = 0 if r < 0.4 else (1 if r < 0.6 else (2 if r < 0.8 else 3))
 	for x in 20:
 		for z in 20:
-			var linha_ := z / 5
-			var xs := (x + (linha_ % 2) * 2) % 20
-			var rejunte := (xs % 5 == 4) or (z % 5 == 4)
+			var lx := x % 10
+			var lz := z % 10
+			var q := Vector2i(x / 10, z / 10)
+			var tipo: int = divisao[q]
+			var rejunte := lx == 0 or lx == 9 or lz == 0 or lz == 9
+			if tipo == 1 or tipo == 3:
+				rejunte = rejunte or lx == 4 or lx == 5
+			if tipo == 2 or tipo == 3:
+				rejunte = rejunte or lz == 4 or lz == 5
 			if rejunte:
 				v.por(Vector3i(x, 0, z), PEDRA_ESC)
 				continue
-			var celula := Vector3i(xs / 5, 0, linha_)
-			var tom := VoxelBuilder.aleatorio(celula, semente)
-			var cor := PEDRA.lerp(PEDRA_CLARA, tom * 0.8)
-			var altura := 2 if tom > 0.82 else 1
-			for y in altura + 1:
-				v.por(Vector3i(x, y, z), cor)
-	v.geada(GELO, 0.2, semente * 13, true, 0.12)
+			var laje := Vector3i(q.x * 2 + int(lx >= 5 and (tipo == 1 or tipo == 3)), 0,
+				q.y * 2 + int(lz >= 5 and (tipo == 2 or tipo == 3)))
+			var tom := VoxelBuilder.aleatorio(laje, semente)
+			var cor := PEDRA.lerp(PEDRA_CLARA, 0.15 + tom * 0.45)
+			# granulado sutil e borda levemente mais escura (chanfro)
+			cor = cor.darkened((VoxelBuilder.aleatorio(Vector3i(x, 1, z), semente) - 0.5) * 0.08)
+			var borda := lx == 1 or lx == 8 or lz == 1 or lz == 8 \
+				or ((tipo == 1 or tipo == 3) and (lx == 3 or lx == 6)) \
+				or ((tipo == 2 or tipo == 3) and (lz == 3 or lz == 6))
+			if borda:
+				cor = cor.darkened(0.1)
+			v.por(Vector3i(x, 0, z), PEDRA_ESC)
+			v.por(Vector3i(x, 1, z), cor)
+	# trincas finas, raras
+	if VoxelBuilder.aleatorio(Vector3i(3, 3, 3), semente) < 0.5:
+		var p := Vector2i(2 + int(VoxelBuilder.aleatorio(Vector3i(1, 2, 0), semente) * 16), 2)
+		for passo in 12:
+			if v.voxels.has(Vector3i(p.x, 1, p.y)):
+				v.pintar(Vector3i(p.x, 1, p.y), PEDRA_ESC.lerp(PEDRA, 0.35))
+			p += Vector2i(int(VoxelBuilder.aleatorio(Vector3i(passo, 9, 0), semente) * 3.0) - 1, 1)
+			p.x = clampi(p.x, 1, 18)
+	v.geada(GELO, 0.5, semente * 13, true, 0.09)
 	return v
 
 

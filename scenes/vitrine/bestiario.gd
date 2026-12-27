@@ -9,6 +9,10 @@ const FILEIRAS := [
 	["goblin_catador", "goblin_xama", "mago_gelo", "acolito_meteoro", "explorador_caido"],
 	["golem_meteorito", "golem_gelo", "sentinela_selada", "aranha_cristal", "rastejador_gelo"],
 	["eco_perdido", "olho_abismo", "explorador", "mercador"],
+	["vigia_congelado", "cao_geada", "carregador_corrente", "afogado_escafandro", "sanguessuga_lanterna", "sacerdote_mare"],
+	["hospedeiro_esporulado", "louva_deus_raiz", "bolha_mae", "bolha_cria", "besouro_cova"],
+	["fundidor_cego", "rato_escoria", "automato_britadeira", "drone_holofote", "soldador_corrompido", "torreta_aranha", "operario_sombra"],
+	["carcereiro", "leviata_cisterna", "mae_palida", "forjador_brasa", "protocolo_selo_zero"],
 ]
 const ESPACO_X := 4.4
 const ESPACO_Z := 5.0

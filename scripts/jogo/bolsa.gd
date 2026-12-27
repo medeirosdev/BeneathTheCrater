@@ -26,6 +26,10 @@ const COMBOS := {
 
 ## Armas e essências dentro da bolsa.
 var itens: Array[Dictionary] = []
+## Mochila de reserva: guarda o que não está em uso (gemas, armas e
+## equipamentos extras). Não soma stats nem entra no golpe.
+const ESTOQUE := 18
+var estoque: Array[Dictionary] = []
 ## Consumíveis no cinto (iguais se empilham somando as cargas).
 var cinto: Array[Dictionary] = []
 ## Equipamento: "bolsa", "capacete", "amuleto" e "bolso" (uma arma de reserva
@@ -93,6 +97,61 @@ func gastar_cinto(i: int) -> Dictionary:
 
 func remover(item: Dictionary) -> void:
 	itens.erase(item)
+	estoque.erase(item)
+
+
+func estoque_cheio() -> bool:
+	return estoque.size() >= ESTOQUE
+
+
+func guardar_estoque(item: Dictionary) -> bool:
+	if estoque_cheio() or Itens.categoria(item) == "consumivel":
+		return false
+	estoque.append(item)
+	return true
+
+
+## Move um item entre a bolsa e a mochila. Devolve "" ou o motivo.
+func transferir(item: Dictionary) -> String:
+	if itens.has(item):
+		if estoque_cheio():
+			return "A mochila está cheia"
+		itens.erase(item)
+		estoque.append(item)
+		return ""
+	if estoque.has(item):
+		if not vai_dentro(item):
+			return "Só armas e essências entram na bolsa"
+		if cheia():
+			return "A bolsa está cheia"
+		estoque.erase(item)
+		itens.append(item)
+		return ""
+	return "Escolha um item da bolsa ou da mochila"
+
+
+## Organiza bolsa e mochila: por categoria, depois raridade e força.
+func organizar() -> void:
+	var ordem := {"arma": 0, "essencia": 1, "gema": 2, "bolsa": 3, "capacete": 4, "amuleto": 5}
+	var cmp := func(a: Dictionary, b: Dictionary) -> bool:
+		var ca: int = ordem.get(Itens.categoria(a), 9)
+		var cb: int = ordem.get(Itens.categoria(b), 9)
+		if ca != cb:
+			return ca < cb
+		if a["raridade"] != b["raridade"]:
+			return a["raridade"] > b["raridade"]
+		return Itens.poder(a) + a.get("nivel", 0) > Itens.poder(b) + b.get("nivel", 0)
+	itens.sort_custom(cmp)
+	estoque.sort_custom(cmp)
+
+
+## Gemas guardadas (bolsa não aceita gemas; ficam na mochila).
+func gemas() -> Array[Dictionary]:
+	var lista: Array[Dictionary] = []
+	for it in estoque:
+		if Itens.categoria(it) == "gema":
+			lista.append(it)
+	return lista
 
 
 ## Tira tudo (ao morrer) e devolve o que havia; o novo explorador começa com
@@ -100,7 +159,9 @@ func remover(item: Dictionary) -> void:
 func esvaziar() -> Array[Dictionary]:
 	var tudo: Array[Dictionary] = itens.duplicate()
 	tudo.append_array(cinto)
+	tudo.append_array(estoque)
 	cinto.clear()
+	estoque.clear()
 	for slot: String in equipado:
 		var it: Dictionary = equipado[slot]
 		if not it.is_empty() and not (slot == "bolsa" and it["base"] == "saco_lona" and it["raridade"] == 0) \

@@ -10,7 +10,7 @@ extends Node3D
 ## A bolsa é a arma: itens guardados nela dão elemento ao golpe (ver Bolsa).
 ## Captura: ... exploracao.tscn -- --captura=x.png [--seed=N] [--sala=ID] [--tempo=2.5]
 
-const VELOCIDADE := 4.1
+const VELOCIDADE := 3.3
 const VEL_AGACHADO := 1.9
 const VEL_GUARDA := 2.0
 const ACELERACAO := 32.0
@@ -188,6 +188,11 @@ var _hud_golpe: Label
 var _hud_moedas: Label
 var _hud_item: Label
 var _painel: PainelItens
+var _retrato_inv: RetratoInventario
+## Sentado numa fogueira (menu de gemas aberto).
+var _sentado := false
+var _fogueira_atual := Vector3.INF
+var _cura_fogueira_t := 0.0
 var _loja_aberta := false
 var _interacao := Callable()
 var _luz_bolsa: OmniLight3D
@@ -210,6 +215,12 @@ var _clique_t := -1.0
 var _carregando := false
 var _carga_cheia := false
 var folego := FOLEGO_MAX
+## Marcado pelo feixe do drone: recebe 50% a mais de dano até esse instante.
+var _marcado_ate := -1.0
+## Dinâmicas do bioma (Sala.zonas).
+var _na_agua := false
+var _alarme_cd := 0.0
+var _goteira_cd := 4.0
 var _folego_espera := 0.0
 ## > 0 = acabou de tentar agir sem fôlego (a barra pisca)
 var folego_falta_t := 0.0
@@ -273,9 +284,16 @@ var _frascos_extra := 0
 var _maldito := false
 ## Escuridão, nevasca, gelo fino.
 var _lanterna: OmniLight3D
+var _contorno: OmniLight3D
+var _farol: SpotLight3D
+var _lua: DirectionalLight3D
+var _passo_fase := 0
+var _forcar_escuro := false
+var _pe_esquerdo := false
 var _neve: CPUParticles3D
 var _nevasca_fx: CPUParticles3D
 var nevasca := false
+var eventos: EventosAndar
 var _clima_t := 120.0
 var _caindo := false
 var _ultima_causa := "o frio"
@@ -399,12 +417,30 @@ func _criar_marcador() -> void:
 	_lanterna.position = Vector3(0, 1.6, 0.3)
 	jogador.add_child(_lanterna)
 	# luz de contorno: o explorador nunca some no cenário
-	var contorno := OmniLight3D.new()
-	contorno.light_color = Color("#ffd2a0")
-	contorno.light_energy = 0.9
-	contorno.omni_range = 3.2
-	contorno.position = Vector3(0, 2.4, 0.9)
-	jogador.add_child(contorno)
+	_contorno = OmniLight3D.new()
+	_contorno.light_color = Color("#ffd2a0")
+	_contorno.light_energy = 0.9
+	_contorno.omni_range = 3.2
+	_contorno.position = Vector3(0, 2.4, 0.9)
+	jogador.add_child(_contorno)
+	# farol do capacete: nas salas escuras é a única luz que você tem
+	_farol = SpotLight3D.new()
+	_farol.light_color = Color("#fff0d0")
+	_farol.spot_angle = 30.0
+	_farol.spot_angle_attenuation = 0.6
+	_farol.spot_attenuation = 0.9
+	_farol.shadow_enabled = true
+	_farol.light_volumetric_fog_energy = 2.5
+	_farol.visible = false
+	var cabeca := jogador.no_parte("cabeca")
+	if cabeca:
+		cabeca.add_child(_farol)
+		_farol.position = Vector3(0, 0.25, 0.45)
+	else:
+		jogador.add_child(_farol)
+		_farol.position = Vector3(0, 1.7, 0.4)
+	# o rig olha para +Z; a luz aponta para -Z: gira e inclina para o chão
+	_farol.rotation = Vector3(deg_to_rad(-17), PI, 0)
 
 
 # --- Andar e salas ------------------------------------------------------------
@@ -467,6 +503,8 @@ func _entrar_sala(id: int, porta: String) -> void:
 		sala.queue_free()
 	var def: Dictionary = andar["salas"][id]
 	def["visitada"] = true
+	if _forcar_escuro and def["tipo"] in GeradorAndar.COMUNS:
+		def["escuro"] = true
 	sala = Sala.new()
 	add_child(sala)
 	var t_montar := Time.get_ticks_usec()
@@ -496,7 +534,7 @@ func _entrar_sala(id: int, porta: String) -> void:
 	_talvez_invadir(porta)
 	_patrulha_na_sala()
 	if sala.escuro:
-		_dica("escuro", "Sala escura: sua lanterna ilumina pouco. Os inimigos também enxergam menos. Um capacete com luz ajuda.")
+		_dica("escuro", "Breu total: só o farol do capacete ilumina para onde você olha. Olhos acesos no escuro = algo te viu.")
 	if not sala.inimigos.is_empty():
 		_dica("furtivo", "Inimigos ainda não te viram: [C] agacha. Chegue pelas costas e golpeie para um golpe fatal.")
 
@@ -716,24 +754,123 @@ func _usar_evento() -> void:
 
 func _aplicar_escuridao() -> void:
 	var b := Biomas.por_id(andar.get("bioma", "gelo"))
+	var trevas := sala.escuro and not _buffs.has("sinal")
 	if _env:
-		_env.ambient_light_energy = 0.07 if sala.escuro else 0.45
-		_env.volumetric_fog_density = 0.05 if sala.escuro else 0.025
+		_env.ambient_light_energy = 0.0 if trevas else 0.45
+		_env.volumetric_fog_density = 0.03 if trevas else 0.025
 		_env.ambient_light_color = b["ambiente"]
+		_env.background_energy_multiplier = 0.0 if trevas else 1.0
+	if _lua:
+		_lua.visible = not trevas
+	var luz_extra := bolsa.stat("luz")
 	if _lanterna:
-		var luz_extra := bolsa.stat("luz")
-		_lanterna.light_energy = (1.6 + 0.4 * luz_extra) if sala.escuro else 0.0
-		# luz apagada não deve custar sombra
-		_lanterna.visible = sala.escuro
-		_lanterna.omni_range = 4.0 + 1.2 * luz_extra
+		# só um halo fraquinho em volta do corpo: o resto é o farol
+		_lanterna.light_energy = 0.35 + 0.1 * luz_extra if trevas else 0.0
+		_lanterna.visible = trevas
+		_lanterna.shadow_enabled = false
+		_lanterna.omni_range = 1.8 + 0.3 * luz_extra
+	if _contorno:
+		_contorno.light_energy = 0.15 if trevas else 0.9
+		_contorno.omni_range = 1.4 if trevas else 3.2
+	if _farol:
+		_farol.visible = trevas
+		_farol.light_energy = 7.0 + 1.5 * luz_extra
+		_farol.spot_range = 9.0 + 1.5 * luz_extra
+		_farol.spot_angle = 28.0 + 3.0 * luz_extra
+	if Sala._material_agua:
+		Sala._material_agua.set_shader_parameter("brilho_interno", 0.0 if trevas else 0.25)
+	if trevas:
+		# apaga tudo que a sala acendeu (tochas, velas, cristais): breu total
+		for luz in sala.find_children("*", "Light3D", true, false):
+			if not _dentro_de_rig(luz):
+				(luz as Light3D).visible = false
+
+
+func _dentro_de_rig(n: Node) -> bool:
+	var p := n.get_parent()
+	while p and p != sala:
+		if p is RigVoxel:
+			return true
+		p = p.get_parent()
+	return false
+
+
+## Salas escuras: os olhos dos bichos acendem quando eles te veem.
+func _olhos_no_escuro() -> void:
+	if sala == null:
+		return
+	var trevas := sala.escuro and not _buffs.has("sinal")
+	for e in sala.inimigos:
+		var ve: bool = trevas and e.get("estado_ia", "") == "combate" and e["hp"] > 0
+		var olhos: Node3D = e.get("_olhos")
+		if ve and not is_instance_valid(olhos):
+			e["_olhos"] = _criar_olhos(e)
+		elif not ve and is_instance_valid(olhos):
+			olhos.queue_free()
+			e.erase("_olhos")
+
+
+func _criar_olhos(e: Dictionary) -> Node3D:
+	var rig: RigVoxel = e["rig"]
+	var alvo: Node3D = rig.no_parte("cabeca")
+	if alvo == null:
+		alvo = rig.no_parte("tronco")
+	if alvo == null:
+		alvo = rig
+	# acha a frente da cabeça pela caixa da malha
+	var caixa := AABB(Vector3(-0.2, 0.6, -0.2), Vector3(0.4, 0.4, 0.4))
+	var achou := false
+	for filho in alvo.get_children():
+		if filho is MeshInstance3D:
+			var c: AABB = (filho as MeshInstance3D).transform * (filho as MeshInstance3D).get_aabb()
+			caixa = c if not achou else caixa.merge(c)
+			achou = true
+	var cor := Color(4.0, 0.7, 0.25)
+	var grupo: String = e.get("grupo", "")
+	if grupo in ["Abismo", "Espíritos"] or e["perfil"].get("elemento", "") == "abismo":
+		cor = Color(2.6, 0.8, 4.0)
+	elif grupo == "Golens":
+		cor = Color(0.6, 2.6, 4.0)
+	var raiz := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = cor
+	var tam := clampf(caixa.size.x * 0.12, 0.035, 0.12)
+	var y := caixa.position.y + caixa.size.y * 0.62
+	var z := caixa.end.z + 0.01
+	var cx := caixa.get_center().x
+	for lado in [-1.0, 1.0]:
+		var olho := MeshInstance3D.new()
+		var cubo := BoxMesh.new()
+		cubo.size = Vector3(tam, tam * 0.7, tam * 0.4)
+		cubo.material = mat
+		olho.mesh = cubo
+		olho.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		olho.position = Vector3(cx + lado * caixa.size.x * 0.22, y, z)
+		raiz.add_child(olho)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color(cor.r, cor.g, cor.b).clamp() if false else Color(minf(cor.r, 1.0), minf(cor.g, 1.0), minf(cor.b, 1.0))
+	luz.light_energy = 0.7
+	luz.omni_range = 1.3
+	luz.position = Vector3(cx, y, z + 0.15)
+	raiz.add_child(luz)
+	alvo.add_child(raiz)
+	# acendem de repente, como quem abre os olhos
+	raiz.scale = Vector3(1, 0.05, 1)
+	raiz.create_tween().tween_property(raiz, "scale", Vector3.ONE, 0.18).set_trans(Tween.TRANS_BACK)
+	return raiz
 
 
 ## Visível no escuro? (o HUD só marca inimigos dentro da luz)
 func inimigo_visivel(e: Dictionary) -> bool:
 	if not sala.escuro or _buffs.has("sinal"):
 		return true
-	var raio := 4.5 + 1.2 * bolsa.stat("luz")
-	return _dist_chao((e["rig"] as RigVoxel).position) < raio or e.get("estado_ia", "") == "combate" and _dist_chao((e["rig"] as RigVoxel).position) < raio * 1.4
+	var pos: Vector3 = (e["rig"] as RigVoxel).position
+	var d := _dist_chao(pos)
+	if d < 2.0 or e.get("estado_ia", "") == "combate":
+		return true
+	var para := Vector3(pos.x - jogador.position.x, 0, pos.z - jogador.position.z).normalized()
+	return d < 9.0 + 1.5 * bolsa.stat("luz") and para.dot(_frente()) > cos(deg_to_rad(20.0 + 1.5 * bolsa.stat("luz")))
 
 
 func _gelo(delta: float) -> void:
@@ -811,33 +948,7 @@ func _cair_pelo_gelo() -> void:
 
 
 func _clima(delta: float) -> void:
-	var b: String = andar.get("bioma", "gelo")
-	if b not in ["gelo", "cristal"]:
-		if nevasca:
-			_parar_nevasca()
-		return
-	_clima_t -= delta
-	if _clima_t <= 0.0:
-		if nevasca:
-			_parar_nevasca()
-			_clima_t = randf_range(90.0, 150.0)
-		else:
-			nevasca = true
-			_clima_t = randf_range(35.0, 45.0)
-			_nevasca_fx.emitting = true
-			_avisar_item("Uma nevasca desce pela cratera  ·  inimigos enxergam menos")
-	var alvo_dens := 0.09 if nevasca else (0.05 if sala.escuro else 0.025)
-	if _env:
-		_env.volumetric_fog_density = move_toward(_env.volumetric_fog_density, alvo_dens, delta * 0.02)
-	Som.vento_extra = move_toward(Som.vento_extra, 1.0 if nevasca else 0.0, delta * 0.3)
-	if _nevasca_fx:
-		_nevasca_fx.position = jogador.position + Vector3(-4, 5, 0)
-
-
-func _parar_nevasca() -> void:
-	nevasca = false
-	_nevasca_fx.emitting = false
-	_avisar_item("A nevasca passa")
+	eventos.processar(delta)
 
 
 func _id_acampamento() -> int:
@@ -1106,10 +1217,12 @@ func _processar(delta: float) -> void:
 	_recuperar_postura(delta)
 	_processar_buffs(delta)
 	_processar_folego(delta)
+	_processar_fogueira(delta)
 	var livre := not _transicao and not _morto and not _inv_aberto and not _loja_aberta
 	if livre:
 		_segurar_clique(delta)
 		_mover_jogador(delta)
+		_processar_zonas(delta)
 		_fisica_pulo(delta)
 		_pegar_bolsa_do_chao()
 		_pegar_moedas()
@@ -1128,6 +1241,7 @@ func _processar(delta: float) -> void:
 	if not _morto and not _transicao and sala:
 		_gelo(delta)
 		_clima(delta)
+		_olhos_no_escuro()
 		_patrulhas(delta)
 	if _hud_ajuda:
 		_ajuda_t -= delta
@@ -1176,8 +1290,22 @@ func _processar(delta: float) -> void:
 					var rng := RandomNumberGenerator.new()
 					rng.seed = hash(base)
 					bolsa.adicionar(Itens.gerar(rng, 4, 2, base))
+				var rng_g := RandomNumberGenerator.new()
+				rng_g.seed = 9
+				for i in 5:
+					bolsa.guardar_estoque(Itens.gema_aleatoria(rng_g, 3))
+				bolsa.guardar_estoque(Itens.gerar(rng_g, 4, 3, "machado"))
+				Itens.fundir(bolsa.equipado["bolso"], Itens.gema("raio", 2))
 				_atualizar_bolsa()
 				_alternar_inventario()
+			"fogueira":
+				var rng_f := RandomNumberGenerator.new()
+				rng_f.seed = 9
+				for i in 5:
+					bolsa.guardar_estoque(Itens.gema_aleatoria(rng_f, 3))
+				Itens.fundir(bolsa.equipado["bolso"], Itens.gema("fogo", 1))
+				vida = 3
+				_sentar(jogador.position + Vector3(0.8, 0, 0.8))
 			"corrompido":
 				pass
 			"arco":
@@ -1317,9 +1445,10 @@ func _medir(delta: float) -> void:
 func _ruido_base() -> float:
 	var andando := _vel.length() > 0.3
 	var mult := maxf(0.3, 1.0 - _passiva("furtivo") * 0.6)
+	var agua := 1.8 if _na_agua else 1.0  # chapinhar denuncia
 	if agachado:
-		return (0.9 if andando else 0.0) * mult
-	return (2.8 if andando else 0.7) * mult
+		return (0.9 if andando else 0.0) * mult * agua
+	return (2.8 if andando else 0.7) * mult * agua
 
 
 func _observar_estilo() -> void:
@@ -1399,11 +1528,13 @@ func desfazer_passiva(id: int) -> void:
 func mult_visao() -> float:
 	var m := 1.0 - _passiva("furtivo")
 	if sala and sala.escuro and not _buffs.has("sinal"):
-		m *= 0.6
+		m *= 0.75
 	if nevasca and not _buffs.has("sinal"):
 		m *= 0.5
 	if _buffs.has("eco"):
 		m *= 0.25
+	if eventos:
+		m *= eventos.mult_visao()
 	if bolsa.equipado["capacete"].get("base", "") == "capuz_sombrio":
 		m *= 0.85
 	return maxf(0.2, m)
@@ -1430,6 +1561,8 @@ func _atualizar_almas() -> void:
 
 ## Almas saem do corpo como fagulhas roxas e voam até o explorador.
 func _soltar_almas(origem: Vector3, qtd: int) -> void:
+	if eventos:
+		qtd *= eventos.mult_almas()
 	var n := clampi(qtd, 1, 8)
 	for i in n:
 		var fag := MeshInstance3D.new()
@@ -1517,6 +1650,8 @@ func _mover_jogador(delta: float) -> void:
 		vel_max *= 0.35
 	if _lento_gelo > 0.0:
 		vel_max *= 0.55
+	if _na_agua:
+		vel_max *= 0.7
 	if folego <= 0.5:
 		vel_max *= 0.75
 	if _bebendo:
@@ -1555,7 +1690,7 @@ func _mover_jogador(delta: float) -> void:
 	# andando de costas: as pernas andam para trás
 	var de_costas := _vel.length() > 0.3 and _vel.normalized().dot(_frente()) < -0.35
 	jogador.cadencia = clampf(_vel.length() / 2.4, 0.6, 1.7) * (-0.8 if de_costas else 1.0)
-	jogador.corrida = clampf((_vel.length() - 2.6) / 1.4, 0.0, 1.0)
+	jogador.corrida = clampf((_vel.length() - 2.2) / 1.1, 0.0, 1.0)
 	_passos(delta)
 	_checar_portas()
 
@@ -1566,21 +1701,53 @@ func _virar_para(dir: Vector3, vel_ang: float, delta: float) -> void:
 	jogador.rotation.y += clampf(dif, -vel_ang * delta, vel_ang * delta)
 
 
-func _passos(delta: float) -> void:
+func _passos(_delta: float) -> void:
 	var v := _vel.length()
+	# um passo a cada meia volta da perna do rig: som casa com o pé no chão
+	var fase := floori((jogador._fase_passo + PI * 0.5) / PI)
 	if v < 0.4 or _altura > 0.0:
-		_passo_t = minf(_passo_t, 0.1)
+		_passo_fase = fase
 		return
-	_passo_t -= delta * v / VELOCIDADE
-	if _passo_t <= 0.0:
-		_passo_t = 0.5 if agachado else 0.36
-		Som.tocar("passo", jogador.position, -15.0 if agachado else -8.0, 1.0, 0.12)
+	if fase == _passo_fase:
+		return
+	_passo_fase = fase
+	_pe_esquerdo = not _pe_esquerdo
+	var chao := _superficie()
+	var vol := -17.0 if agachado else lerpf(-11.0, -5.0, clampf((v - 1.0) / 2.5, 0.0, 1.0))
+	if chao == "agua":
+		vol += 3.0
+	var tom := (0.97 if _pe_esquerdo else 1.03) * (0.92 if bolsa.capacidade() > 6 else 1.0)
+	var pe := jogador.position + jogador.global_basis.x * (0.12 if _pe_esquerdo else -0.12)
+	Som.tocar("passo_" + chao if Som.existe("passo_" + chao) else "passo", pe, vol, tom, 0.07)
+	if chao == "agua" and randf() < 0.7:
+		var fx := _fx("agua", "explosao", 0.35)
+		fx.position = Vector3(pe.x, 0.3, pe.z)
+		sala.add_child(fx)
+
+
+## De que é feito o chão debaixo do explorador.
+func _superficie() -> String:
+	if _na_agua:
+		return "agua"
+	for g in sala.gelo_fino:
+		if not g.get("quebrado", false) and g["c"] == sala._celula(jogador.position.x, jogador.position.z):
+			return "cristal"
+	match andar.get("bioma", "gelo"):
+		"gelo": return "neve"
+		"cristal": return "cristal"
+		"floresta": return "terra"
+		"maquinas": return "metal"
+		"ossuario", "brasa": return "cascalho"
+	return "pedra"
 
 
 func _andar(passo: Vector3) -> void:
 	var p := jogador.position
+	var deslizado := sala.desviar_obstaculos(p + passo, 0.35)
 	if sala.pode_andar(p + passo, 0.35):
 		p += passo
+	elif deslizado.distance_to(p) < passo.length() * 1.5 + 0.01 and sala.pode_andar(deslizado, 0.35):
+		p = deslizado
 	elif sala.pode_andar(p + Vector3(passo.x, 0, 0), 0.35):
 		p.x += passo.x
 	elif sala.pode_andar(p + Vector3(0, 0, passo.z), 0.35):
@@ -2444,10 +2611,96 @@ func receber_golpe(g: Dictionary) -> String:
 	return "acertou"
 
 
+## Dinâmica do bioma na sala: esporos drenam fôlego, água rasa deixa lento,
+## holofote acorda a sala inteira, goteira derruba estalactites.
+func _processar_zonas(delta: float) -> void:
+	_na_agua = false
+	if sala == null or sala.zonas.is_empty():
+		return
+	_alarme_cd -= delta
+	_goteira_cd -= delta
+	var pj := Vector2(jogador.position.x, jogador.position.z)
+	for z in sala.zonas:
+		var pz := Vector2(z["pos"].x, z["pos"].z)
+		match z["tipo"]:
+			"esporos":
+				if pj.distance_to(pz) < z["raio"]:
+					folego = maxf(0.0, folego - 26.0 * delta)
+					_folego_espera = maxf(_folego_espera, 0.4)
+					vinheta = maxf(vinheta, 0.25)
+					_dica("esporos", "Esporos roubam o fôlego. Saia da nuvem antes de lutar.")
+			"rasa":
+				if pj.distance_to(pz) < z["raio"]:
+					_na_agua = true
+			"holofote":
+				var luz := sala.ponto_holofote(z)
+				if _alarme_cd <= 0.0 and pj.distance_to(Vector2(luz.x, luz.z)) < z["raio"] and not sala.inimigos.is_empty():
+					_alarme_cd = 6.0
+					Som.tocar("perigo", jogador.position, 2.0, 0.7)
+					_avisar_item("Alarme! O holofote te achou")
+					for e in sala.inimigos:
+						ia.alertar(e, false)
+			"goteira":
+				if _goteira_cd <= 0.0 and pj.distance_to(pz) < 4.5:
+					_goteira_cd = randf_range(4.0, 7.0)
+					_estalactite(Vector3(jogador.position.x, 0, jogador.position.z).lerp(z["pos"], 0.35))
+
+
+## Estalactite que despenca: sombra no chão, depois o gelo.
+func _estalactite(onde: Vector3) -> void:
+	var raio := 1.0
+	var marca: Node3D = ia._marca_chao(onde, raio, 1.0, true)
+	get_tree().create_timer(1.0).timeout.connect(func():
+		if is_instance_valid(marca):
+			marca.queue_free()
+		if sala == null or _morto:
+			return
+		_explosao(onde + Vector3(0, 0.4, 0), ["gelo"], 0.8)
+		Som.tocar("nova_gelo", onde, -2.0)
+		if Vector2(jogador.position.x - onde.x, jogador.position.z - onde.z).length() < raio and _altura <= 0.05:
+			receber_golpe({"dano": 2 + _numero / 2, "perigo": true, "origem": onde, "dono": {"titulo": "uma estalactite"},
+				"tipo": "area_alvo", "elemento": "gelo", "lento": 1.0})
+		for e in sala.inimigos.duplicate():
+			var r: RigVoxel = e["rig"]
+			if Vector2(r.position.x - onde.x, r.position.z - onde.z).length() < raio:
+				e["hp"] = maxi(1, e["hp"] - 3))
+
+
+## Efeitos extras de golpes inimigos (ondas, ganchos, feixes, esporos).
+func _aplicar_efeitos(g: Dictionary) -> void:
+	var ef: Dictionary = g.get("efeitos", {})
+	if ef.is_empty():
+		return
+	var origem: Vector3 = g.get("origem", jogador.position)
+	var dir := Vector3(jogador.position.x - origem.x, 0, jogador.position.z - origem.z).normalized()
+	var deslocar := 0.0
+	if ef.has("empurra"):
+		deslocar = ef["empurra"]
+	if ef.has("puxa"):
+		deslocar = -minf(ef["puxa"], maxf(0.0, Vector2(jogador.position.x - origem.x, jogador.position.z - origem.z).length() - 1.1))
+	if absf(deslocar) > 0.01 and dir != Vector3.ZERO:
+		var total := dir * deslocar
+		var feito := [Vector3.ZERO]
+		var tw := create_tween()
+		tw.tween_method(func(k: float):
+			var alvo := total * k
+			_andar(alvo - feito[0])
+			feito[0] = alvo, 0.0, 1.0, 0.22).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	if ef.has("marca"):
+		_marcado_ate = _tempo + float(ef["marca"])
+		_avisar_item("Marcado: você recebe mais dano")
+	if ef.has("folego"):
+		folego = maxf(0.0, folego - float(ef["folego"]))
+		_folego_espera = maxf(_folego_espera, 1.0)
+
+
 func _sofrer_dano(g: Dictionary, dir: Vector3) -> void:
+	_levantar()
 	var defesa := bolsa.stat("defesa")
-	var dano := maxi(1, roundi(g["dano"] * (1.0 - minf(0.5, 0.06 * defesa)) * (1.25 if _maldito else 1.0) * (0.5 if _buffs.has("ferro") else 1.0)))
+	var dano := maxi(1, roundi(g["dano"] * (1.0 - minf(0.5, 0.06 * defesa)) * (1.25 if _maldito else 1.0) * (0.5 if _buffs.has("ferro") else 1.0)
+		* (1.5 if _tempo < _marcado_ate else 1.0)))
 	vida = maxi(0, vida - dano)
+	_aplicar_efeitos(g)
 	postura = minf(99.0, postura + dano * 4.0)
 	_t_postura = 0.0
 	_invulneravel = 0.45
@@ -2884,6 +3137,7 @@ func _aplicar_buff(item: Dictionary) -> void:
 			sala.add_child(_luz_sinal)
 			Som.tocar("el_fogo", jogador.position, -4.0, 1.5)
 			_avisar_item("A sala inteira se acende")
+			_aplicar_escuridao()
 		"bandagem":
 			_buffs["bandagem"] = 4.0
 			Som.tocar("item_pegar", jogador.position, -6.0, 0.8)
@@ -2908,6 +3162,7 @@ func _processar_buffs(delta: float) -> void:
 				var tw := luz.create_tween()
 				tw.tween_property(luz, "light_energy", 0.0, 1.0)
 				tw.tween_callback(luz.queue_free)
+				tw.tween_callback(_aplicar_escuridao)
 	if _buffs.has("oleo") and _malha_arma and is_instance_valid(_malha_arma):
 		_malha_arma.set_instance_shader_parameter("aura", Color(1, 0.45, 0.1, 0.8 + 0.4 * sin(_tempo * 9.0)))
 
@@ -2985,6 +3240,107 @@ func _alternar_agachar() -> void:
 
 ## Descansar na fogueira: enche os frascos e a vida, mas os mortos do andar
 ## se levantam (menos o guardião).
+# --- Fogueira: sentar, recuperar e fundir gemas ---------------------------------
+
+const CURA_FOGUEIRA_FRAC := 0.6
+const CURA_FOGUEIRA_INTERVALO := 1.1
+
+
+func _sentar(fog: Vector3) -> void:
+	if ia.em_combate():
+		_avisar_item("Não dá para sentar em combate")
+		return
+	_sentado = true
+	_fogueira_atual = fog
+	_cura_fogueira_t = 0.0
+	_vel = Vector3.ZERO
+	agachado = true
+	jogador.agachado = true
+	jogador.rotation.y = atan2(fog.x - jogador.position.x, fog.z - jogador.position.z)
+	Som.tocar("cura", jogador.position, -10.0, 0.7)
+	if not _inv_aberto:
+		_alternar_inventario()
+	_painel.selecionar(1 if not bolsa.gemas().is_empty() else 0, 0)
+	_desenhar_inventario()
+
+
+func _levantar() -> void:
+	if _sentado and _inv_aberto:
+		_alternar_inventario()
+	_sentado = false
+
+
+## Sentado: a vida volta devagar até 60% do máximo.
+func _processar_fogueira(delta: float) -> void:
+	if not _sentado:
+		return
+	var teto := ceili(_vida_max() * CURA_FOGUEIRA_FRAC)
+	if vida >= teto:
+		return
+	_cura_fogueira_t += delta
+	if _cura_fogueira_t >= CURA_FOGUEIRA_INTERVALO:
+		_cura_fogueira_t = 0.0
+		_curar(1)
+		flutuante(jogador.position + Vector3(0, 1.9, 0), "+1", Color("#7aff9a"))
+		if _inv_aberto:
+			_desenhar_inventario()
+
+
+func _desenhar_fogueira() -> void:
+	var arma := _arma()
+	var gemas := bolsa.gemas()
+	var teto := ceili(_vida_max() * CURA_FOGUEIRA_FRAC)
+	var sub := "[color=#9aa3b2]Vida %d/%d" % [vida, _vida_max()]
+	sub += ("  ·  [color=#7aff9a]recuperando até %d[/color]" % teto) if vida < teto else "  ·  o fogo não cura além disso"
+	sub += "[/color]"
+	if not arma.is_empty():
+		var engastes := Itens.engastes(arma)
+		var ocupados: Array = arma.get("gemas", [])
+		sub += "\n[color=#e9dfc8]%s[/color] [color=#7d8696]· engastes %d/%d[/color]" % [arma["nome"], ocupados.size(), engastes]
+		for g: Dictionary in ocupados:
+			sub += "  [color=#%s]◆ %s %s[/color]" % [Itens.GEMAS[g["el"]]["cor"].to_html(false), Itens.GEMAS[g["el"]]["nome"], Bolsa._romano(g["nivel"])]
+	var rodape := "[color=#7d8696]E fundir a gema escolhida na arma da mão · gema igual sobe de nível (até III)"
+	if _fogueira_atual == sala.fogueira_pos:
+		rodape += "\nR descansar de verdade: enche vida e frascos, mas os mortos se levantam"
+	rodape += "\nEsc levantar[/color]"
+	_painel.montar("Fogueira", sub, [
+		{"titulo": "ARMA NA MÃO", "itens": [arma] if not arma.is_empty() else [{}], "rotulos": ["Mão"], "colunas": 1},
+		{"titulo": "GEMAS NA MOCHILA  %d" % gemas.size() + ("  ·  nenhuma: elas aparecem raramente pelos andares" if gemas.is_empty() else ""), "itens": gemas, "colunas": 7, "vagas": maxi(7, gemas.size())},
+	], rodape)
+	_mostrar_cartao(_painel.item_selecionado(), "selecionado")
+
+
+func _fundir_selecionada() -> void:
+	var g := _painel.item_selecionado()
+	if g.is_empty() or Itens.categoria(g) != "gema":
+		_avisar_item("Escolha uma gema")
+		return
+	var arma := _arma()
+	var motivo := Itens.fundir(arma, g)
+	if motivo != "":
+		_avisar_item(motivo)
+		Som.ui("nao")
+		return
+	bolsa.remover(g)
+	var cor: Color = Itens.GEMAS[g["elemento"]]["cor"]
+	var fx := _fx("fogo", "explosao", 1.2)
+	fx.position = _fogueira_atual + Vector3(0, 0.7, 0)
+	sala.add_child(fx)
+	var luz := OmniLight3D.new()
+	luz.light_color = cor
+	luz.light_energy = 8.0
+	luz.omni_range = 5.0
+	luz.position = _fogueira_atual + Vector3(0, 1.0, 0)
+	sala.add_child(luz)
+	luz.create_tween().tween_property(luz, "light_energy", 0.0, 0.9).finished.connect(luz.queue_free)
+	Som.tocar("equipar", jogador.position, 0.0, 0.7)
+	Som.tocar("despertar", jogador.position, -6.0, 1.4)
+	tremer(0.3)
+	_avisar_item("%s fundida em %s  ·  %s %s" % [g["nome"], arma["nome"], Itens.GEMAS[g["elemento"]]["nome"], Bolsa._romano(Itens.nivel_gema(arma, g["elemento"]))])
+	_atualizar_bolsa()
+	_desenhar_inventario()
+
+
 func _descansar() -> void:
 	if ia.em_combate():
 		_avisar_item("Não dá para descansar em combate")
@@ -3587,6 +3943,16 @@ func _elementos_atuais() -> Array:
 func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mult := 1.0, pesado := false) -> bool:
 	var rig: RigVoxel = e["rig"]
 	e["_atingido_em"] = _tempo
+	# gemas fundidas na arma da mão
+	var gem := {}
+	if direto and _usando_arma():
+		for g: Dictionary in _arma().get("gemas", []):
+			gem[g["el"]] = g["nivel"]
+	if gem.has("agua"):
+		postura_mult *= 1.0 + 0.2 * gem["agua"]
+	var critico_arcano: bool = gem.has("arcano") and randf() < 0.12 * gem["arcano"]
+	if critico_arcano:
+		dano *= 2
 	var r := ia.golpe_do_jogador(e, dano, postura_mult * (1.0 + _passiva("postura_pct")) * (1.5 if _buffs.has("amolar") else 1.0), pesado)
 	var ponto := rig.position + Vector3(0, 0.9, 0) - direcao * 0.3
 	if r == "bloqueado":
@@ -3626,6 +3992,8 @@ func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mu
 		e["gelo_nivel"] = gelo
 	if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
 		_curar(1)
+	if not gem.is_empty():
+		_efeitos_gemas(e, gem, dano, critico_arcano)
 	if _combo_ativo("fogo", "gelo") and not jogador.bolsa_na_mao:
 		dano += 1
 	var alt := 2.6 if e.get("grupo", "") == "Golens" else 1.9
@@ -3637,6 +4005,91 @@ func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mu
 		_arrancar(e, dir_kb, dano, pesado)
 	_dano_inimigo(e, dano)
 	return true
+
+
+## Efeitos das gemas da arma num golpe que acertou.
+func _efeitos_gemas(e: Dictionary, gem: Dictionary, dano: int, critico: bool) -> void:
+	var rig: RigVoxel = e["rig"]
+	var ponto := rig.position + Vector3(0, 1.0, 0)
+	if gem.has("fogo"):
+		var n: int = gem["fogo"]
+		e["queima"] = maxf(e.get("queima", 0.0), 2.0 + 0.6 * n)
+		e["queima_dps"] = maxf(e.get("queima_dps", 0.0), 0.35 + 0.3 * n)
+		_explosao_leve(ponto, "fogo", 0.5)
+	if gem.has("agua"):
+		var n: int = gem["agua"]
+		e["gelo"] = maxf(e.get("gelo", 0.0), 1.0 + 0.4 * n)
+		e["gelo_nivel"] = maxi(e.get("gelo_nivel", 0), 1)
+		_explosao_leve(ponto, "agua", 0.6)
+	if gem.has("antivida") and randf() < 0.2 * gem["antivida"]:
+		_curar(1)
+		_explosao_leve(ponto, "antivida", 0.6)
+		flutuante(jogador.position + Vector3(0, 2.0, 0), "+1", Color("#7aff9a"))
+	if critico:
+		flutuante(ponto + Vector3(0, 1.3, 0), "ARCANO!", Itens.GEMAS["arcano"]["cor"])
+		_explosao_leve(ponto, "arcano", 1.0)
+		Som.tocar("despertar", ponto, -8.0, 1.6)
+	if gem.has("raio"):
+		var alvo := {}
+		var melhor := 3.5
+		for o: Dictionary in sala.inimigos:
+			if o == e or o["hp"] <= 0:
+				continue
+			var d: float = (o["rig"] as Node3D).position.distance_to(rig.position)
+			if d < melhor:
+				melhor = d
+				alvo = o
+		if not alvo.is_empty():
+			var de := ponto
+			var ate: Vector3 = (alvo["rig"] as Node3D).position + Vector3(0, 1.0, 0)
+			_arco_eletrico(de, ate)
+			var extra := ceili(dano * 0.4 * gem["raio"])
+			flutuante(ate + Vector3(0, 0.9, 0), str(extra), Itens.GEMAS["raio"]["cor"])
+			_dano_inimigo(alvo, extra)
+
+
+func _explosao_leve(ponto: Vector3, elemento: String, forca: float) -> void:
+	var fx := _fx(elemento, "explosao", forca)
+	fx.position = ponto
+	sala.add_child(fx)
+
+
+## Raio que pula entre inimigos: segmentos tortos que somem rápido.
+func _arco_eletrico(de: Vector3, ate: Vector3) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color(2.4, 3.2, 4.0)
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var raiz := Node3D.new()
+	sala.add_child(raiz)
+	var pts: Array[Vector3] = [de]
+	for i in range(1, 6):
+		var k := i / 6.0
+		pts.append(de.lerp(ate, k) + Vector3(randf_range(-0.25, 0.25), randf_range(-0.2, 0.2), randf_range(-0.25, 0.25)))
+	pts.append(ate)
+	for i in pts.size() - 1:
+		var a := pts[i]
+		var b := pts[i + 1]
+		var seg := MeshInstance3D.new()
+		var caixa := BoxMesh.new()
+		caixa.size = Vector3(0.05, 0.05, a.distance_to(b))
+		caixa.material = mat
+		seg.mesh = caixa
+		raiz.add_child(seg)
+		seg.position = (a + b) * 0.5
+		if not a.is_equal_approx(b):
+			seg.look_at(b, Vector3.UP if absf((b - a).normalized().y) < 0.95 else Vector3.RIGHT)
+	var luz := OmniLight3D.new()
+	luz.light_color = Color("#8fd0ff")
+	luz.light_energy = 4.0
+	luz.omni_range = 4.0
+	luz.position = (de + ate) * 0.5
+	raiz.add_child(luz)
+	_explosao_leve(ate, "eletrico", 0.8)
+	Som.tocar("projetil_impacto", ate, -4.0, 1.6)
+	var tw := raiz.create_tween()
+	tw.tween_property(mat, "albedo_color:a", 0.0, 0.25)
+	tw.finished.connect(raiz.queue_free)
 
 
 func _dano_inimigo(e: Dictionary, dano: int) -> void:
@@ -3896,10 +4349,11 @@ func _avisos() -> void:
 			melhor = _dist_chao(sala.mercador_pos)
 			texto = "[E] negociar com o mercador"
 			_interacao = _abrir_loja
-		if sala.fogueira_pos != Vector3.INF and _dist_chao(sala.fogueira_pos) < minf(melhor, 1.9):
-			melhor = _dist_chao(sala.fogueira_pos)
-			texto = "[E] descansar na fogueira  ·  enche os frascos, mas os mortos se levantam"
-			_interacao = _descansar
+		for fog: Vector3 in sala.fogueiras:
+			if _dist_chao(fog) < minf(melhor, 1.9):
+				melhor = _dist_chao(fog)
+				texto = "[E] sentar na fogueira  ·  recuperar vida e fundir gemas"
+				_interacao = _sentar.bind(fog)
 		for bau in sala.baus:
 			var dist := _dist_chao(bau["pos"])
 			if dist < melhor:
@@ -3912,8 +4366,10 @@ func _avisos() -> void:
 				melhor = dist
 				item_perto = entrada["item"]
 				_interacao = _pegar.bind(entrada)
-				if Bolsa.vai_dentro(item_perto):
-					texto = "Bolsa cheia  ·  [Tab] largar algo" if bolsa.cheia() else "[E] guardar na bolsa"
+				if Itens.categoria(item_perto) == "gema":
+					texto = "Mochila cheia" if bolsa.estoque_cheio() else "[E] guardar a gema na mochila"
+				elif Bolsa.vai_dentro(item_perto):
+					texto = ("[E] guardar na mochila (bolsa cheia)" if not bolsa.estoque_cheio() else "Bolsa e mochila cheias  ·  [Tab] largar algo") if bolsa.cheia() else "[E] guardar na bolsa"
 				else:
 					texto = "[E] equipar"
 		for ps in sala.paredes_secretas:
@@ -3993,25 +4449,40 @@ func _pegar(entrada: Dictionary) -> void:
 		_avisar_item("Na mão: %s" % item["nome"])
 		_atualizar_bolsa()
 		return
-	if Bolsa.vai_dentro(item):
-		if not bolsa.adicionar(item):
-			_avisar_item("A bolsa está cheia")
+	if Itens.categoria(item) == "gema":
+		if not bolsa.guardar_estoque(item):
+			_avisar_item("A mochila está cheia")
+			return
+		sala.pegar_item(entrada)
+		Som.tocar("item_pegar", jogador.position, -2.0, 1.4)
+		_avisar_item("%s na mochila  ·  funda numa fogueira" % item["nome"])
+		_dica("gema", "Gemas se fundem na arma da mão: sente numa fogueira [E] e escolha a gema.")
+	elif Bolsa.vai_dentro(item):
+		if bolsa.adicionar(item):
+			_avisar_item("%s guardado na bolsa" % item["nome"])
+		elif bolsa.guardar_estoque(item):
+			_avisar_item("Bolsa cheia: %s foi para a mochila" % item["nome"])
+		else:
+			_avisar_item("Bolsa e mochila cheias")
 			return
 		sala.pegar_item(entrada)
 		Som.tocar("item_pegar", jogador.position, -4.0)
-		_avisar_item("%s guardado na bolsa" % item["nome"])
 	else:
 		sala.pegar_item(entrada)
 		var troca := bolsa.equipar(item)
 		var antigo: Dictionary = troca["antigo"]
+		var guardou := false
 		if not antigo.is_empty() and not (antigo["base"] == "saco_lona" and antigo["raridade"] == 0):
-			antigo["largado"] = true
-			sala.largar_item(antigo, jogador.position, 0.9)
+			guardou = bolsa.guardar_estoque(antigo)
+			if not guardou:
+				antigo["largado"] = true
+				sala.largar_item(antigo, jogador.position, 0.9)
 		for sobra: Dictionary in troca["sobra"]:
-			sobra["largado"] = true
-			sala.largar_item(sobra, jogador.position, 1.0)
+			if not bolsa.guardar_estoque(sobra):
+				sobra["largado"] = true
+				sala.largar_item(sobra, jogador.position, 1.0)
 		Som.tocar("equipar", jogador.position, -3.0)
-		_avisar_item("Equipado: %s" % item["nome"])
+		_avisar_item("Equipado: %s%s" % [item["nome"], "  ·  o antigo foi para a mochila" if guardou else ""])
 	if _auto:
 		print("[bot] pegou %s (%s) -> %s" % [item["nome"], Itens.RARIDADES[item["raridade"]]["nome"], bolsa.descricao_golpe()])
 	var cor_el := bolsa.elementos()
@@ -4027,6 +4498,11 @@ func _abrir_bau(bau: Dictionary) -> void:
 	for it in itens:
 		sala.largar_item(it, bau["pos"], 1.0)
 	sala.largar_moedas(randi_range(4, 10) + 2 * sala.def.get("andar", 1), bau["pos"])
+	if bau["def"].get("almas", 0) > 0:
+		var qtd_almas: int = bau["def"]["almas"]
+		bau["def"]["almas"] = 0
+		_soltar_almas(bau["pos"] + Vector3(0, 0.6, 0), qtd_almas)
+		flutuante(bau["pos"] + Vector3(0, 1.6, 0), "+%d almas" % qtd_almas, Color("#c9a0ff"))
 	_explosao(bau["pos"] + Vector3(0, 0.6, 0), ["fogo"], 0.7)
 	Som.tocar("bau", bau["pos"], -2.0)
 	_avisar_item("O baú range e se abre: %d itens" % itens.size())
@@ -4109,7 +4585,7 @@ func _mostrar_cartao(item: Dictionary, titulo_extra := "") -> void:
 	t += "[color=#%s]%s[/color] [color=#7d8696]· %s[/color]\n" % [cor.to_html(false), Itens.RARIDADES[item["raridade"]]["nome"], Itens.nome_categoria(item)]
 	for linha in Itens.linhas(item):
 		t += "  %s\n" % linha
-	if not Bolsa.vai_dentro(item) and Itens.categoria(item) != "consumivel":
+	if not Bolsa.vai_dentro(item) and Itens.categoria(item) not in ["consumivel", "gema"]:
 		var atual: Dictionary = bolsa.equipado[Itens.categoria(item)]
 		if atual != item:
 			if atual.is_empty():
@@ -4148,6 +4624,8 @@ var _fala_loja := ""
 
 func _abrir_loja() -> void:
 	_loja_aberta = true
+	_painel.tam_slot = PainelItens.TAM_SLOT
+	_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
 	_painel.visible = true
 	_posicionar_cartao(true)
 	_painel.selecionar(0, 0)
@@ -4236,6 +4714,13 @@ const NOMES_SLOT := {"bolsa": "Bolsa", "capacete": "Cabeça", "amuleto": "Pesco�
 func _alternar_inventario() -> void:
 	_inv_aberto = not _inv_aberto and not _morto
 	_painel.visible = _inv_aberto
+	_retrato_inv.visible = _inv_aberto and not _sentado
+	if _inv_aberto:
+		_painel.tam_slot = 70
+		if _sentado:
+			_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
+		else:
+			_ancorar(_painel, Control.PRESET_TOP_LEFT, 530, 128, 1150, 138)
 	_posicionar_cartao(_inv_aberto)
 	Som.ui("abrir" if _inv_aberto else "fechar")
 	if _inv_aberto:
@@ -4243,6 +4728,10 @@ func _alternar_inventario() -> void:
 		_desenhar_inventario()
 	else:
 		_mostrar_cartao({})
+		if _sentado:
+			_sentado = false
+			agachado = false
+			jogador.agachado = false
 
 
 func _desenhar_inventario() -> void:
@@ -4259,14 +4748,96 @@ func _desenhar_inventario() -> void:
 		_vida_max(), int(bolsa.stat("defesa")), int(bolsa.stat("luz")),
 		roundi(bolsa.stat("critico") * 100.0), 2.0 + bolsa.stat("alcance")]
 	rodape += "[color=#7d8696]Setas ou mouse escolhem · Q pôr/tirar da mão · X largar · Tab fecha[/color]"
-	var titulo_dentro := "DENTRO DA BOLSA  %d/%d" % [bolsa.itens.size(), bolsa.capacidade()]
+	if _sentado:
+		_desenhar_fogueira()
+		return
+	rodape = "[color=#e9dfc8]%s[/color]\n" % bolsa.descricao_golpe()
+	rodape += "[color=#7d8696]Setas/mouse escolhem · E usar/equipar · T bolsa⇄mochila · O organizar · Q pôr na mão · X largar · Tab fecha[/color]"
+	var titulo_dentro := "DENTRO DA BOLSA  %d/%d  ·  entra no golpe" % [bolsa.itens.size(), bolsa.capacidade()]
 	if bolsa.itens.is_empty():
-		titulo_dentro += "  ·  vazia: o golpe é só peso"
-	_painel.montar("Bolsa e equipamento", "", [
+		titulo_dentro = "DENTRO DA BOLSA  0/%d  ·  vazia: o golpe é só peso" % bolsa.capacidade()
+	_painel.montar("Inventário", "", [
 		{"titulo": "EQUIPADO", "itens": equip, "rotulos": rotulos, "colunas": 4},
-		{"titulo": titulo_dentro, "itens": dentro, "colunas": 6, "vagas": bolsa.capacidade()},
+		{"titulo": titulo_dentro, "itens": dentro, "colunas": 7, "vagas": bolsa.capacidade()},
+		{"titulo": "MOCHILA  %d/%d  ·  reserva (gemas, armas e equipamentos extras)" % [bolsa.estoque.size(), Bolsa.ESTOQUE], "itens": bolsa.estoque.duplicate(), "colunas": 7, "vagas": Bolsa.ESTOQUE},
 	], rodape)
+	var stats := "[color=#9aa3b2]vida [color=#f3e9d2]%d[/color] · defesa [color=#f3e9d2]%d[/color] · luz [color=#f3e9d2]%d[/color]\ncrítico [color=#f3e9d2]%d%%[/color] · alcance [color=#f3e9d2]%.1f[/color] · almas [color=#c9a0ff]%d[/color][/color]" % [
+		_vida_max(), int(bolsa.stat("defesa")), int(bolsa.stat("luz")), roundi(bolsa.stat("critico") * 100.0), 2.0 + bolsa.stat("alcance"), almas]
+	_retrato_inv.atualizar(bolsa, "Explorador nº %d" % explorador_n, stats)
 	_mostrar_cartao(_painel.item_selecionado(), "selecionado")
+
+
+## E no inventário: equipa/usa o item escolhido (da mochila ou da bolsa).
+func _usar_selecionado() -> void:
+	var it := _painel.item_selecionado()
+	if it.is_empty():
+		return
+	var cat := Itens.categoria(it)
+	if bolsa.estoque.has(it):
+		match cat:
+			"arma":
+				bolsa.estoque.erase(it)
+				var antiga: Dictionary = bolsa.equipado["bolso"]
+				bolsa.equipado["bolso"] = it
+				if not antiga.is_empty():
+					bolsa.estoque.append(antiga)
+				arma_ativa = true
+				_avisar_item("Na mão: %s" % it["nome"])
+			"essencia":
+				var r := bolsa.transferir(it)
+				_avisar_item(r if r != "" else "%s na bolsa" % it["nome"])
+			"gema":
+				_avisar_item("Sente numa fogueira para fundir gemas")
+				return
+			_:
+				bolsa.estoque.erase(it)
+				var troca := bolsa.equipar(it)
+				var antigo: Dictionary = troca["antigo"]
+				if not antigo.is_empty() and not (antigo["base"] == "saco_lona" and antigo["raridade"] == 0):
+					if not bolsa.guardar_estoque(antigo):
+						sala.largar_item(antigo, jogador.position, 0.9)
+				for sobra: Dictionary in troca["sobra"]:
+					if not bolsa.guardar_estoque(sobra):
+						sala.largar_item(sobra, jogador.position, 1.0)
+				_avisar_item("Equipado: %s" % it["nome"])
+		Som.tocar("equipar", jogador.position, -3.0)
+	elif bolsa.itens.has(it):
+		var r := bolsa.transferir(it)
+		_avisar_item(r if r != "" else "%s foi para a mochila" % it["nome"])
+	else:
+		# equipado: desequipa para a mochila
+		if it == bolsa.equipado["bolso"]:
+			if bolsa.guardar_estoque(it):
+				bolsa.equipado["bolso"] = {}
+		elif cat != "bolsa" and bolsa.guardar_estoque(it):
+			bolsa.equipado[cat] = {}
+		else:
+			_avisar_item("Não dá para tirar isso agora")
+			return
+	_atualizar_bolsa()
+	_desenhar_inventario()
+
+
+func _transferir_selecionado() -> void:
+	var it := _painel.item_selecionado()
+	if it.is_empty():
+		return
+	var r := bolsa.transferir(it)
+	if r != "":
+		_avisar_item(r)
+		Som.ui("nao")
+		return
+	Som.ui("mover")
+	_atualizar_bolsa()
+	_desenhar_inventario()
+
+
+func _organizar() -> void:
+	bolsa.organizar()
+	Som.ui("mover")
+	_avisar_item("Bolsa e mochila organizadas")
+	_atualizar_bolsa()
+	_desenhar_inventario()
 
 
 ## Q no inventário: arma da bolsa vai para o bolso (ou volta do bolso).
@@ -4281,6 +4852,9 @@ func _bolso_selecionado() -> void:
 		bolsa.por_no_bolso(it)
 		arma_ativa = true
 		_avisar_item("Na mão: %s" % it["nome"])
+	elif bolsa.estoque.has(it) and Itens.categoria(it) == "arma":
+		_usar_selecionado()
+		return
 	else:
 		_avisar_item("Só armas vão na mão")
 		return
@@ -4292,7 +4866,7 @@ func _largar_selecionado() -> void:
 	var it := _painel.item_selecionado()
 	if it.is_empty():
 		return
-	if bolsa.itens.has(it):
+	if bolsa.itens.has(it) or bolsa.estoque.has(it):
 		bolsa.remover(it)
 	elif bolsa.equipado["bolso"] == it:
 		bolsa.equipado["bolso"] = {}
@@ -4477,6 +5051,27 @@ func _fx(elemento: String, modo: String, forca := 1.0) -> CPUParticles3D:
 		"poeira":
 			grad.colors = PackedColorArray([Color(1.6, 1.7, 1.9), Color(0.8, 0.9, 1.0, 0.7), Color(0.5, 0.55, 0.6, 0.0)])
 			subir = -1.0
+		"agua":
+			grad.colors = PackedColorArray([Color(1.6, 3.4, 3.4), Color(0.3, 1.6, 1.8), Color(0.1, 0.4, 0.5, 0.0)])
+			subir = -3.0
+		"esporo":
+			grad.colors = PackedColorArray([Color(2.6, 2.0, 3.6), Color(1.2, 0.9, 2.0, 0.8), Color(0.5, 0.4, 0.8, 0.0)])
+			subir = 0.4
+		"eletrico":
+			grad.colors = PackedColorArray([Color(4.0, 4.0, 4.0), Color(1.2, 2.8, 4.0), Color(0.3, 0.6, 1.4, 0.0)])
+			subir = 0.0
+		"antivida":
+			grad.colors = PackedColorArray([Color(1.6, 4.0, 1.4), Color(0.4, 1.8, 0.4), Color(0.05, 0.25, 0.05, 0.0)])
+			subir = 1.5
+		"arcano":
+			grad.colors = PackedColorArray([Color(4.0, 2.4, 4.0), Color(2.2, 0.6, 3.6), Color(0.6, 0.1, 1.0, 0.0)])
+			subir = 0.6
+		"brasa":
+			grad.colors = PackedColorArray([Color(4.0, 2.0, 0.6), Color(2.4, 0.6, 0.1), Color(0.2, 0.05, 0.0, 0.0)])
+			subir = -2.0
+		"chuva":
+			grad.colors = PackedColorArray([Color(1.2, 1.8, 2.4, 0.8), Color(0.6, 1.0, 1.4, 0.6), Color(0.4, 0.6, 0.8, 0.0)])
+			subir = -12.0
 		_:
 			grad.colors = PackedColorArray([Color(3.0, 1.6, 4.0), Color(1.2, 0.3, 2.4), Color(0.3, 0.0, 0.6, 0.0)])
 			subir = 0.8
@@ -4539,10 +5134,11 @@ func _explosao(ponto: Vector3, elementos: Array, forca: float) -> void:
 		return
 	var cor := Color(0, 0, 0)
 	for el: String in elementos:
-		var fx := _fx(el, "explosao", forca * (0.8 + 0.2 * bolsa.nivel(el)))
+		var da_bolsa := Bolsa.ELEMENTOS.has(el)
+		var fx := _fx(el, "explosao", forca * (0.8 + 0.2 * bolsa.nivel(el) if da_bolsa else 1.0))
 		fx.position = ponto
 		sala.add_child(fx)
-		cor += Bolsa.ELEMENTOS[el]["cor"]
+		cor += Bolsa.ELEMENTOS[el]["cor"] if da_bolsa else IAInimigos.COR_ELEM.get(el, Color(1, 1, 1))
 	cor /= float(elementos.size())
 	var luz := OmniLight3D.new()
 	luz.light_color = cor
@@ -4667,6 +5263,10 @@ func _criar_hud() -> void:
 	_posicionar_cartao(false)
 	_cartao.visible = false
 
+	_retrato_inv = RetratoInventario.new()
+	camada.add_child(_retrato_inv)
+	_ancorar(_retrato_inv, Control.PRESET_TOP_LEFT, 40, 128, 500, 760)
+	_retrato_inv.visible = false
 	_painel = PainelItens.new()
 	camada.add_child(_painel)
 	_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
@@ -4679,6 +5279,8 @@ func _criar_hud() -> void:
 	_painel.escolhido.connect(func(_sec: int, _i: int):
 		if _loja_aberta:
 			_negociar()
+		elif _sentado:
+			_fundir_selecionada()
 		else:
 			Som.ui("mover")
 			_mostrar_cartao(_painel.item_selecionado(), "selecionado"))
@@ -4773,6 +5375,7 @@ func _criar_ambiente() -> void:
 	we.environment = env
 	add_child(we)
 	var lua := DirectionalLight3D.new()
+	_lua = lua
 	lua.rotation_degrees = Vector3(-60, 30, 0)
 	lua.light_color = Color("#7f9fd8")
 	lua.light_energy = 0.15
@@ -4812,6 +5415,9 @@ func _criar_ambiente() -> void:
 	_nevasca_fx.emission_box_extents = Vector3(12, 1, 10)
 	_nevasca_fx.emitting = false
 	add_child(_nevasca_fx)
+	eventos = EventosAndar.new()
+	eventos.m = self
+	add_child(eventos)
 
 
 # --- Entrada ------------------------------------------------------------------
@@ -4856,7 +5462,14 @@ func _unhandled_input(evento: InputEvent) -> void:
 			KEY_D, KEY_RIGHT: _painel.mover(1, 0)
 			KEY_X: _largar_selecionado()
 			KEY_Q: _bolso_selecionado()
-			KEY_TAB, KEY_ESCAPE, KEY_I: _alternar_inventario()
+			KEY_E, KEY_ENTER, KEY_KP_ENTER: _fundir_selecionada() if _sentado else _usar_selecionado()
+			KEY_T: _transferir_selecionado()
+			KEY_O: _organizar()
+			KEY_R:
+				if _sentado and _fogueira_atual == sala.fogueira_pos:
+					_levantar()
+					_descansar()
+			KEY_TAB, KEY_ESCAPE, KEY_I: _levantar() if _sentado else _alternar_inventario()
 		return
 	match tecla:
 		KEY_ESCAPE:
@@ -4929,12 +5542,15 @@ func _ler_argumentos() -> void:
 			"tempo": _tempo_captura = partes[1].to_float()
 			"seed": _seed = partes[1].to_int()
 			"sala": _sala_inicial = partes[1].to_int()
+			"escuro": _forcar_escuro = partes[1] == "1"
+			"evento": EventosAndar.forcado = partes[1]
 			"auto": _auto = partes[1] == "1"
 			"kit": _kit = partes[1].to_int()
 			"retrato": _retrato = partes[1]
 			"acao": _acao_teste = partes[1]
 			"andar": _numero = maxi(1, partes[1].to_int())
 			"perf": _perf = partes[1] == "1"
+			"bioma": Biomas.forcado = partes[1]
 			"arma":
 				Itens.base_inicial = partes[1]
 				bolsa.equipado["bolso"] = Itens.arma_inicial()

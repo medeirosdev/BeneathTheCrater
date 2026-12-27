@@ -372,6 +372,79 @@ def gerar_mundo():
     salvar("titulo", reverb(mix(passa(marrom(4.0), "lowpass", 120) * np.sin(np.pi * t_(4.0) / 4.0), sino([110, 165, 220, 330], 4.0, [0.8, 1, 1.2, 1.5]) * 0.5), 3.0, 0.5), 0.6)
 
 
+# --- Passos por superfície ---------------------------------------------------------
+# Cada passo = calcanhar (impacto) + rolar até a ponta (mais fraco, 40-80 ms
+# depois) + a textura do chão + uma sala de pedra curta em volta.
+
+def _graos(dur, densidade, banda, decai=5.0):
+    """Estalinhos aleatórios (neve compactando, cascalho, folhas)."""
+    n = int(dur * SR)
+    x = np.zeros(n)
+    k = int(densidade * dur)
+    for pos in rng.integers(0, max(1, n - 400), k):
+        tam = int(rng.uniform(0.0006, 0.003) * SR)
+        x[pos:pos + tam] += rng.uniform(-1, 1, tam) * rng.uniform(0.3, 1.0) * np.exp(-np.arange(tam) / (tam / 3 + 1))
+    return passa(x, "bandpass", banda) * env(dur, 0.01, dur, decai)
+
+
+def _sola(peso, i):
+    dur = 0.14
+    t = t_(dur)
+    baque = tom(78 + 6 * (i % 3), dur, "sin", 42) * np.exp(-34 * t) * peso
+    pano = passa(ruido(dur), "lowpass", 520) * np.exp(-45 * t) * 0.6 * peso
+    return baque + pano
+
+
+def _passo_pedra(i, brilho=1.0):
+    dur = 0.12
+    t = t_(dur)
+    estalo = passa(ruido(dur), "bandpass", [1600, 6500]) * np.exp(-140 * t) * 0.8 * brilho
+    meio = passa(ruido(dur), "bandpass", [380, 1500]) * np.exp(-70 * t) * 0.7
+    calc = mix(_sola(0.9, i), estalo, meio)
+    raspa = passa(ruido(0.09), "bandpass", [2200, 7500]) * env(0.09, 0.015, 0.07, 4) * 0.22
+    ponta = mix(_sola(0.45, i + 1), passa(ruido(0.05), "bandpass", [1200, 5000]) * np.exp(-110 * t_(0.05)) * 0.4, raspa)
+    return mix(calc, atraso(ponta, rng.uniform(0.045, 0.075)))
+
+
+def gerar_passos():
+    sala = dict(tempo=0.55, umido=0.16, brilho=5200)
+    for i in range(6):
+        # pedra/concreto: estalo seco da sola, raspada de areia
+        salvar(f"passo_pedra_{i+1}", reverb(_passo_pedra(i), **sala), 0.5)
+        # neve: calcanhar abafado + compactação granulada
+        neve = mix(_sola(0.7, i), _graos(0.24, 2600, [1400, 8000], 3.5) * 0.55,
+                   atraso(_graos(0.16, 1800, [900, 5000], 4) * 0.4, 0.06))
+        salvar(f"passo_neve_{i+1}", reverb(neve, 0.45, 0.1, 4000), 0.42)
+        # água rasa: espirro, gotas borbulhando, a água voltando
+        dur = 0.45
+        espirro = passa(ruido(dur), "bandpass", [350, 3200]) * env(dur, 0.012, 0.3, 5) * 0.7
+        volta = passa(ruido(dur), "lowpass", 600) * np.sin(np.pi * np.clip(t_(dur) / dur, 0, 1)) ** 2 * 0.45
+        bolhas = np.zeros(int(dur * SR))
+        for _ in range(rng.integers(4, 8)):
+            f0 = rng.uniform(420, 1300)
+            b = tom(f0, 0.03, "sin", f0 * rng.uniform(1.4, 2.2)) * env(0.03, 0.002, 0.03, 5) * rng.uniform(0.15, 0.35)
+            pos = int(rng.uniform(0.04, 0.3) * SR)
+            bolhas[pos:pos + len(b)] += b[: len(bolhas) - pos]
+        agua = mix(_sola(0.5, i), espirro, volta, bolhas, atraso(espirro * 0.35, 0.07))
+        salvar(f"passo_agua_{i+1}", reverb(agua, 0.7, 0.2, 4500), 0.5)
+        # metal (passarela/grade): baque oco + chapa que vibra
+        chapa = sino([310 + 25 * i, 480 + 30 * i, 760 + 20 * i, 1240], 0.5, [16, 19, 24, 30], [1, 0.7, 0.45, 0.3]) * 0.5
+        chocalho = passa(ruido(0.12) * np.sign(np.sin(2 * np.pi * 38 * t_(0.12))), "bandpass", [900, 4000]) * env(0.12, 0.003, 0.12, 6) * 0.2
+        metal = mix(_sola(1.0, i), chapa, chocalho, atraso(mix(_sola(0.4, i), chapa * 0.35), rng.uniform(0.05, 0.07)))
+        salvar(f"passo_metal_{i+1}", reverb(metal, 0.8, 0.2, 6000), 0.5)
+        # terra/musgo: abafado, folhas e raízes
+        folhas = passa(ruido(0.2), "highpass", 2500) * env(0.2, 0.02, 0.18, 3) * (0.5 + 0.5 * np.abs(np.sin(2 * np.pi * 31 * t_(0.2)))) * 0.25
+        terra = mix(_sola(1.0, i) * 0.9, passa(ruido(0.15), "lowpass", 1100) * env(0.15, 0.004, 0.15, 6) * 0.5,
+                    folhas, atraso(_graos(0.1, 600, [600, 3000]) * 0.3, 0.05))
+        salvar(f"passo_terra_{i+1}", reverb(terra, 0.4, 0.08, 3000), 0.42)
+        # cristal/gelo duro: pedra + tilintar vítreo
+        tilin = sino([3100 + 260 * i, 4410 + 180 * i, 5890], 0.4, [14, 18, 22]) * 0.12
+        salvar(f"passo_cristal_{i+1}", reverb(mix(_passo_pedra(i, 1.3), atraso(tilin, 0.01)), 0.8, 0.22, 7000), 0.5)
+        # cascalho/osso/cinza: pedra + pedrinhas rolando
+        cascalho = mix(_passo_pedra(i, 0.7) * 0.8, _graos(0.22, 700, [700, 4500], 4) * 0.5)
+        salvar(f"passo_cascalho_{i+1}", reverb(cascalho, **sala), 0.5)
+
+
 # --- Ambiente e música (laços) -----------------------------------------------------
 
 def nota(m):
@@ -546,7 +619,7 @@ def main():
     os.makedirs(RAIZ, exist_ok=True)
     so = set(sys.argv[1:])
     etapas = [("combate", gerar_combate), ("inimigos", gerar_inimigos), ("elementos", gerar_elementos),
-              ("mundo", gerar_mundo), ("ambiente", gerar_ambiente), ("arco", gerar_arco)]
+              ("mundo", gerar_mundo), ("passos", gerar_passos), ("ambiente", gerar_ambiente), ("arco", gerar_arco)]
     for nome, f in etapas:
         if so and nome not in so:
             continue

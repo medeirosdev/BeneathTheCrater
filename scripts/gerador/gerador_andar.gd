@@ -109,6 +109,14 @@ const TIPOS := {
 			"Uma sala murada por dentro. Alguém escondeu algo e nunca voltou.",
 		],
 	},
+	"relicario": {
+		"titulo": "Relicário", "larg": [6, 8], "prof": [6, 7], "inimigos": [],
+		"textos": [
+			"Velas acesas por ninguém. Baús que ninguém veio buscar.",
+			"Um ossuário de oferendas. As almas aqui não brigam.",
+			"Os vigias guardavam aqui o que tiravam dos mortos.",
+		],
+	},
 	"acampamento": {
 		"titulo": "Acampamento", "larg": [6, 8], "prof": [6, 6], "inimigos": [],
 		"textos": [
@@ -132,8 +140,8 @@ const SORTEAVEIS := ["salao", "salao", "cripta", "lago", "cristais", "ponte"]
 static func gerar(seed: int, numero: int = 1) -> Dictionary:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = hash([seed, numero])
-	var total := rng.randi_range(8, 12) + mini(numero - 1, 4)
-	var bioma := Biomas.de_andar(numero)
+	var total := rng.randi_range(12, 16) + mini(numero - 1, 4)
+	var bioma := Biomas.de_andar(numero, seed)
 
 	# 1. Crescimento aleatório numa grade (cada sala ocupa uma célula).
 	var por_celula := {}
@@ -181,12 +189,39 @@ static func gerar(seed: int, numero: int = 1) -> Dictionary:
 			var tipos: Array = bioma["salas"]
 			tipo = tipos[rng.randi() % tipos.size()]
 		_preencher(s, tipo, rng, seed, numero)
+	_relicarios(salas, rng, seed, numero)
 	_extras(salas, por_celula, rng, seed, numero, bioma)
 	_espalhar_itens(salas, seed, numero)
 	var patrulhas := _patrulhas(salas, rng, numero, bioma)
 
 	return {"patrulhas": patrulhas, "elevadores": [],"seed": seed, "numero": numero, "salas": salas, "inicio": 0, "escada": escada,
 		"bioma": bioma["id"], "nome": bioma["nome"]}
+
+
+## Salas de recompensa sem inimigos: becos sem saída viram relicários
+## (baús de almas e armas). 1 a 2 por andar.
+static func _relicarios(salas: Array[Dictionary], rng: RandomNumberGenerator, seed: int, numero: int) -> void:
+	var candidatas: Array = []
+	for s in salas:
+		if s["tipo"] in ["entrada", "escada", "acampamento"]:
+			continue
+		var portas := 0
+		for d: String in DIRECOES:
+			if s["portas"][d] != -1:
+				portas += 1
+		candidatas.append([portas, rng.randf(), s])
+	candidatas.sort_custom(func(a, b): return a[0] < b[0] or (a[0] == b[0] and a[1] < b[1]))
+	var n := 1 + (1 if rng.randf() < 0.6 else 0)
+	for i in mini(n, candidatas.size()):
+		var s: Dictionary = candidatas[i][2]
+		s["inimigos"] = []
+		_preencher(s, "relicario", rng, seed, numero)
+		s["baus"] = [
+			{"aberto": false, "bonus": 2, "almas": 8 + 4 * numero},
+			{"aberto": false, "bonus": 1, "so_armas": true},
+		]
+		if rng.randf() < 0.5:
+			s["baus"].append({"aberto": false, "bonus": 1, "almas": 5 + 3 * numero, "gema": true})
 
 
 ## Essências que cada tipo de sala costuma ter.
@@ -202,6 +237,7 @@ const ESSENCIAS_POR_TIPO := {
 	"tesouro": ["lagrima_abismo", "cristal_gelo", "brasa_viva"],
 	"forja": ["brasa_viva", "brasa_viva", "fragmento_meteoro"],
 	"secreta": ["lagrima_abismo", "fragmento_meteoro", "brasa_viva", "cristal_gelo"],
+	"relicario": ["lagrima_abismo", "fragmento_meteoro", "brasa_viva", "cristal_gelo"],
 }
 
 
@@ -242,7 +278,7 @@ static func _extras(salas: Array[Dictionary], por_celula: Dictionary, rng: Rando
 			eventos += 1
 	# escuridão (mais comum quanto mais fundo)
 	for s in salas:
-		if s["tipo"] in COMUNS and rng.randf() < 0.08 + 0.06 * (numero - 1):
+		if s["tipo"] in COMUNS and rng.randf() < minf(0.45, 0.16 + 0.07 * (numero - 1)):
 			s["escuro"] = true
 	# gelo fino: só onde há gelo
 	if bioma["id"] in ["gelo", "cristal"]:
@@ -268,8 +304,9 @@ static func _extras(salas: Array[Dictionary], por_celula: Dictionary, rng: Rando
 ## Patrulhas: grupos que andam de sala em sala (com lanternas).
 static func _patrulhas(salas: Array[Dictionary], rng: RandomNumberGenerator, numero: int, bioma: Dictionary) -> Array:
 	var lista: Array = []
-	var pool: Array = ["goblin_catador", "sentinela_selada", "goblin_catador", "explorador_caido"]
-	pool.append_array(bioma["inimigos"])
+	var pool: Array = bioma["inimigos"].duplicate()
+	if pool.is_empty():
+		pool = ["goblin_catador", "sentinela_selada", "goblin_catador", "explorador_caido"]
 	var possiveis := salas.filter(func(s): return s["tipo"] in COMUNS)
 	for i in 1 + (1 if numero >= 3 else 0):
 		if possiveis.is_empty():
@@ -306,7 +343,7 @@ static func _espalhar_itens(salas: Array[Dictionary], seed: int, numero: int) ->
 			s["baus"].append({"aberto": false, "bonus": 1})
 	# mímicos: baús que mordem (mais comuns no cofre; nunca na câmara do selo)
 	for s in salas:
-		if s["tipo"] == "escada":
+		if s["tipo"] in ["escada", "relicario"]:
 			continue
 		for b: Dictionary in s["baus"]:
 			if rng.randf() < (0.35 if s["tipo"] == "tesouro" else 0.1):
@@ -363,11 +400,13 @@ static func _preencher(s: Dictionary, tipo: String, rng: RandomNumberGenerator, 
 	s["profundidade"] = rng.randi_range(t["prof"][0], t["prof"][1])
 	s["semente"] = hash([seed, numero, s["id"]])
 	s["andar"] = numero
-	var bioma := Biomas.de_andar(numero)
+	var bioma := Biomas.de_andar(numero, seed)
 	s["bioma"] = bioma["id"]
 	var possiveis: Array = t["inimigos"].duplicate()
 	if not possiveis.is_empty() and tipo != "escada":
-		possiveis.append_array(bioma["inimigos"])
+		# o bioma manda: só os bichos dele (os genéricos da sala ficam de reserva)
+		if not bioma["inimigos"].is_empty():
+			possiveis = bioma["inimigos"].duplicate()
 	if not possiveis.is_empty():
 		var area: int = s["largura"] * s["profundidade"]
 		var qtd := rng.randi_range(1, 3) + int(area / 30.0) + (numero - 1) / 2
@@ -390,6 +429,6 @@ static func _preencher(s: Dictionary, tipo: String, rng: RandomNumberGenerator, 
 		"corredor": n_arm = rng.randi_range(4, 7)
 		"tesouro": n_arm = rng.randi_range(3, 5)
 		"forja": n_arm = rng.randi_range(2, 4)
-		"entrada", "acampamento", "escada": n_arm = 0
+		"entrada", "acampamento", "escada", "relicario": n_arm = 0
 		_: n_arm = rng.randi_range(0, 2) + (1 if numero >= 2 and rng.randf() < 0.5 else 0)
 	s["armadilhas_n"] = n_arm

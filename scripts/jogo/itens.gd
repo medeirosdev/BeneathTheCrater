@@ -58,6 +58,12 @@ const BASES := {
 	"cristal_gelo": {"nome": "Cristal de Gelo", "g": "m", "cat": "essencia", "stats": {"gelo": 1.0}, "texto": "Frio que morde através da luva."},
 	"fragmento_meteoro": {"nome": "Fragmento de Meteoro", "g": "m", "cat": "essencia", "stats": {"meteoro": 1.0}, "texto": "Um pedaço do que matou metade do mundo."},
 	"lagrima_abismo": {"nome": "Lágrima do Abismo", "g": "f", "cat": "essencia", "stats": {"abismo": 1.0}, "texto": "Pulsa. Parece estar com fome."},
+	# Gemas elementais (fundidas na arma da mão, sentado numa fogueira)
+	"gema_fogo": {"nome": "Gema de Fogo", "g": "f", "cat": "gema", "stats": {}, "elemento": "fogo"},
+	"gema_agua": {"nome": "Gema de Água", "g": "f", "cat": "gema", "stats": {}, "elemento": "agua"},
+	"gema_raio": {"nome": "Gema de Raio", "g": "f", "cat": "gema", "stats": {}, "elemento": "raio"},
+	"gema_antivida": {"nome": "Gema Antivida", "g": "f", "cat": "gema", "stats": {}, "elemento": "antivida"},
+	"gema_arcano": {"nome": "Gema Arcana", "g": "f", "cat": "gema", "stats": {}, "elemento": "arcano"},
 	# Bolsas
 	"saco_lona": {"nome": "Saco de Lona", "g": "m", "cat": "bolsa", "stats": {"capacidade": 4.0}},
 	"bolsa_couro": {"nome": "Bolsa de Couro", "g": "f", "cat": "bolsa", "stats": {"capacidade": 5.0, "dano": 0.5}},
@@ -90,6 +96,16 @@ const BASES := {
 	"bandagem": {"nome": "Bandagem", "g": "f", "cat": "consumivel", "cargas": 2, "preco": 20, "uso": "buff", "stats": {}, "texto": "Cura 3 de vida aos poucos, sem gastar frasco."},
 	"isca": {"nome": "Isca de Carne", "g": "f", "cat": "consumivel", "cargas": 1, "preco": 14, "uso": "arremesso", "stats": {}, "texto": "Arremesse: os bichos correm até ela por 6 s."},
 }
+
+## Gemas: o que cada elemento faz na arma (por nível, até III).
+const GEMAS := {
+	"fogo": {"nome": "Fogo", "cor": Color("#ff7a1f"), "efeito": "golpes queimam"},
+	"agua": {"nome": "Água", "cor": Color("#3ad8e8"), "efeito": "encharca: deixa lento e quebra mais postura"},
+	"raio": {"nome": "Raio", "cor": Color("#9fd8ff"), "efeito": "o golpe salta para um inimigo perto"},
+	"antivida": {"nome": "Antivida", "cor": Color("#7aff9a"), "efeito": "rouba vida a cada golpe"},
+	"arcano": {"nome": "Arcano", "cor": Color("#c070ff"), "efeito": "chance de golpe crítico (dano dobrado)"},
+}
+const NIVEL_MAX_GEMA := 3
 
 ## Materiais de armas, capacetes e amuletos (tier pela profundidade).
 const MATERIAIS := {
@@ -198,6 +214,8 @@ static func gerar(rng: RandomNumberGenerator, andar := 1, bonus := 0, so_base :=
 	var cat: String = BASES[base]["cat"]
 	if cat == "consumivel":
 		return consumivel(base)
+	if cat == "gema":
+		return gema(BASES[base]["elemento"], 1 + (1 if raridade >= 2 else 0) + (1 if raridade >= 4 else 0))
 	var material := ""
 	if cat == "bolsa":
 		material = _sortear_material(rng, TECIDOS, andar)
@@ -218,6 +236,65 @@ static func gerar(rng: RandomNumberGenerator, andar := 1, bonus := 0, so_base :=
 			# 3º afixo: reforça um stat aleatório (fica no nome como "+")
 			sufixos.append("+")
 	return _montar(base, material, raridade, prefixos, sufixos, rng.randi())
+
+
+## Uma gema de um elemento e nível (I a III).
+static func gema(elemento: String, nivel := 1) -> Dictionary:
+	var base := "gema_" + elemento
+	var n := clampi(nivel, 1, NIVEL_MAX_GEMA)
+	return {
+		"base": base, "categoria": "gema", "material": "", "raridade": [1, 2, 4][n - 1],
+		"nome": "%s %s" % [BASES[base]["nome"], Bolsa._romano(n)], "afixos": [], "stats": {},
+		"elemento": elemento, "nivel": n, "preco": 40 * n * n,
+		"texto": "Funda numa arma sentado à fogueira: %s." % GEMAS[elemento]["efeito"], "poder": "",
+	}
+
+
+static func gema_aleatoria(rng: RandomNumberGenerator, andar := 1) -> Dictionary:
+	var el: String = GEMAS.keys()[rng.randi() % GEMAS.size()]
+	var nivel := 1 + (1 if rng.randf() < 0.12 * andar else 0) + (1 if rng.randf() < 0.03 * andar else 0)
+	return gema(el, nivel)
+
+
+## Uma base qualquer da categoria (ex.: só armas para o relicário).
+static func base_aleatoria(rng: RandomNumberGenerator, cat: String) -> String:
+	var opcoes: Array = []
+	for b: String in BASES:
+		if BASES[b]["cat"] == cat and b != "saco_lona":
+			opcoes.append(b)
+	return opcoes[rng.randi() % opcoes.size()]
+
+
+## Quantas gemas a arma aceita (1 a 3, cresce com a raridade).
+static func engastes(arma: Dictionary) -> int:
+	return clampi(1 + int(arma.get("raridade", 0)) / 2, 1, 3)
+
+
+## Nível de uma gema já fundida na arma (0 se não tem).
+static func nivel_gema(arma: Dictionary, elemento: String) -> int:
+	for g: Dictionary in arma.get("gemas", []):
+		if g["el"] == elemento:
+			return g["nivel"]
+	return 0
+
+
+## Funde a gema na arma. Elemento repetido sobe de nível (até III);
+## elemento novo ocupa um engaste livre. Devolve "" ou o motivo da recusa.
+static func fundir(arma: Dictionary, g: Dictionary) -> String:
+	if arma.is_empty() or categoria(arma) != "arma":
+		return "Segure uma arma na mão para fundir"
+	if not arma.has("gemas"):
+		arma["gemas"] = []
+	for atual: Dictionary in arma["gemas"]:
+		if atual["el"] == g["elemento"]:
+			if atual["nivel"] >= NIVEL_MAX_GEMA:
+				return "Essa gema já está no nível máximo"
+			atual["nivel"] = mini(NIVEL_MAX_GEMA, atual["nivel"] + g["nivel"])
+			return ""
+	if arma["gemas"].size() >= engastes(arma):
+		return "Sem engaste livre (raridade maior = mais engastes)"
+	arma["gemas"].append({"el": g["elemento"], "nivel": g["nivel"]})
+	return ""
 
 
 ## Um consumível novo (cheio de cargas).
@@ -248,7 +325,7 @@ static func _sortear_raridade(rng: RandomNumberGenerator, andar: int, bonus: int
 static func _sortear_base(rng: RandomNumberGenerator) -> String:
 	# armas e essências são mais comuns que equipamentos
 	var x := rng.randf()
-	var cat := "arma" if x < 0.34 else ("essencia" if x < 0.52 else ("consumivel" if x < 0.72 else ("capacete" if x < 0.82 else ("amuleto" if x < 0.92 else "bolsa"))))
+	var cat := "arma" if x < 0.32 else ("essencia" if x < 0.48 else ("consumivel" if x < 0.66 else ("gema" if x < 0.72 else ("capacete" if x < 0.82 else ("amuleto" if x < 0.92 else "bolsa")))))
 	var opcoes: Array = []
 	for b: String in BASES:
 		if BASES[b]["cat"] == cat and b != "saco_lona":
@@ -376,6 +453,9 @@ static func linhas(item: Dictionary) -> Array[String]:
 	if categoria(item) == "consumivel":
 		lista.append("%d carga%s" % [item.get("cargas", 1), "" if item.get("cargas", 1) == 1 else "s"])
 		return lista
+	if categoria(item) == "gema":
+		lista.append("%s %s · %s" % [GEMAS[item["elemento"]]["nome"], Bolsa._romano(item["nivel"]), GEMAS[item["elemento"]]["efeito"]])
+		return lista
 	for k: String in STATS_NOMES:
 		if not item["stats"].has(k):
 			continue
@@ -390,6 +470,12 @@ static func linhas(item: Dictionary) -> Array[String]:
 		else:
 			txt = ("%+d %s" if is_equal_approx(v, roundf(v)) else "%+.1f %s") % [v, STATS_NOMES[k]]
 		lista.append(txt)
+	if categoria(item) == "arma":
+		var gemas: Array = item.get("gemas", [])
+		for g: Dictionary in gemas:
+			lista.append("◆ %s %s" % [GEMAS[g["el"]]["nome"], Bolsa._romano(g["nivel"])])
+		if gemas.size() < engastes(item):
+			lista.append("◇ %d engaste%s livre%s" % [engastes(item) - gemas.size(), "" if engastes(item) - gemas.size() == 1 else "s", "" if engastes(item) - gemas.size() == 1 else "s"])
 	match item.get("poder", ""):
 		"revela_mapa": lista.append("Revela o mapa do andar")
 		"segunda_chance": lista.append("Recusa a morte uma vez")
@@ -404,4 +490,5 @@ static func nome_categoria(item: Dictionary) -> String:
 		"bolsa": return "Bolsa · equipar"
 		"capacete": return "Capacete · equipar"
 		"consumivel": return "Consumível · cinto [1] [2] [3]"
+		"gema": return "Gema · fundir na arma (fogueira)"
 		_: return "Amuleto · equipar"

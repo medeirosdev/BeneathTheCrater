@@ -7,12 +7,20 @@ extends RefCounted
 
 static var trava := Mutex.new()
 static var _tarefas: Array[int] = []
+## Ao sair da cena: para de gerar no próximo modelo.
+static var _cancelar := false
 
 
 static func iniciar(andar: Dictionary) -> void:
+	_cancelar = false
 	VoxelBuilder.material()
 	VoxelBuilder.material_rig()
+	# carregar scripts dentro da thread trava a saída do jogo: toca neles aqui
+	var _s := CriaturasCamadas.S + DecorBiomas.S
 	var chaves: Array[String] = ["arco"]
+	for nome: String in Biomas.por_id(andar.get("bioma", "gelo")).get("decor", []):
+		if not chaves.has(nome):
+			chaves.append(nome)
 	for pre in ["chao", "parede", "mureta", "borda"]:
 		for n in range(1, 4):
 			chaves.append("%s_%d" % [pre, n])
@@ -40,17 +48,28 @@ static func iniciar(andar: Dictionary) -> void:
 
 static func _trabalhar(chaves: Array[String], tanques: Array, rigs: Array[String]) -> void:
 	for ch in chaves:
+		if _cancelar:
+			return
 		Sala._malha(ch)
 	for t: Array in tanques:
 		if Sala.malha_em_cache(t[0]) == null:
 			Sala.guardar_malha(t[0], ModelosVoxel.tanque(t[1] * 20, t[2] * 20, 90 + t[3]))
 	for nome in rigs:
+		if _cancelar:
+			return
 		if CriaturasVoxel.existe(nome):
 			ModelosVoxel.cena_rig(nome)
 
 
 ## Espera as tarefas terminarem (ao sair da cena).
+## A thread pode estar esperando a fila do RenderingServer, que só anda com a
+## thread principal livre: então drena a fila enquanto espera (sem travar).
 static func esperar() -> void:
+	_cancelar = true
 	for t in _tarefas:
+		var limite := Time.get_ticks_msec() + 4000
+		while not WorkerThreadPool.is_task_completed(t) and Time.get_ticks_msec() < limite:
+			RenderingServer.force_sync()
+			OS.delay_msec(2)
 		WorkerThreadPool.wait_for_task_completion(t)
 	_tarefas.clear()

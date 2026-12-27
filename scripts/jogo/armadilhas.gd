@@ -3,7 +3,7 @@ extends Node
 ## Armadilhas da sala: ferem o explorador E os inimigos. Atraia inimigos para
 ## elas. Todas avisam antes (brilho + som); nenhuma dá para aparar.
 ##   espinhos  placa no chão: brilha, os espinhos sobem, descem (ciclo fixo)
-##   jato      respiro no chão: faíscas, depois uma coluna de fogo em linha
+##   jato      totem de pedra: os olhos acendem, depois ele cospe fogo em linha
 ##   placa     runa de pressão: quem pisa faz cair uma rocha do teto
 
 const COR_PERIGO := Color(1.0, 0.15, 0.08)
@@ -83,14 +83,21 @@ func _jato(a: Dictionary, delta: float) -> void:
 	var faisca: CPUParticles3D = a["faisca"]
 	var luz: OmniLight3D = a["luz"]
 	var faixa: MeshInstance3D = a["faixa"]
+	var olhos: StandardMaterial3D = a["olhos"]
+	var brasa: StandardMaterial3D = a["brasa"]
 	# 0-2.0 quieto · 2.0-2.9 aviso · 2.9-4.2 fogo
 	if t < 2.0:
 		fogo.emitting = false
 		faisca.emitting = false
 		luz.light_energy = 0.3
 		faixa.visible = false
+		olhos.emission_energy_multiplier = 0.5
+		brasa.emission_energy_multiplier = 0.4 + 0.15 * sin(t * 2.0)
 		a["atingidos"] = []
 	elif t < 2.9:
+		var k := (t - 2.0) / 0.9
+		olhos.emission_energy_multiplier = 1.0 + 7.0 * k + absf(sin(t * 25.0)) * 2.0
+		brasa.emission_energy_multiplier = 0.6 + 3.0 * k
 		faisca.emitting = true
 		faixa.visible = true
 		(faixa.material_override as StandardMaterial3D).albedo_color.a = 0.12 + 0.12 * absf(sin(t * 12.0))
@@ -103,6 +110,8 @@ func _jato(a: Dictionary, delta: float) -> void:
 		faisca.emitting = false
 		fogo.emitting = true
 		faixa.visible = false
+		olhos.emission_energy_multiplier = 8.0
+		brasa.emission_energy_multiplier = 4.0 + sin(t * 30.0)
 		luz.light_energy = 4.0 + sin(t * 30.0) * 0.8
 		# fere quem está na linha (uma vez a cada 0,6 s)
 		a["tick"] = a.get("tick", 0.0) - delta
@@ -111,7 +120,7 @@ func _jato(a: Dictionary, delta: float) -> void:
 			a["atingidos"] = []
 		var dir: Vector3 = a["dir"]
 		for k in 5:
-			_ferir_area(a, a["pos"] + dir * (0.4 + k * 0.7), 0.5, 2, "fogo")
+			_ferir_area(a, a["pos"] + dir * (0.75 + k * 0.7), 0.5, 2, "fogo")
 
 
 func _placa(a: Dictionary, delta: float) -> void:
@@ -272,13 +281,40 @@ func _criar_espinhos(sala: Sala, a: Dictionary) -> void:
 func _criar_jato(sala: Sala, a: Dictionary) -> void:
 	var no := Node3D.new()
 	no.position = a["pos"]
-	var base := _caixa(Vector3(0.8, 0.22, 0.8), _mat(Color("#3a3030"), 0.0))
-	base.position.y = 0.38
-	no.add_child(base)
-	var boca := _caixa(Vector3(0.5, 0.04, 0.5), _mat(Color("#ff5a1a"), 2.5))
-	boca.position.y = 0.5
-	no.add_child(boca)
 	var dir: Vector3 = a["dir"]
+	# o totem: pedestal, coluna com rachas de brasa e cabeça de olhos acesos
+	var corpo := Node3D.new()
+	corpo.rotation.y = atan2(dir.x, dir.z)
+	no.add_child(corpo)
+	var pedra := _mat(Color("#4b4240"), 0.0)
+	pedra.roughness = 0.95
+	var escura := _mat(Color("#2e2726"), 0.0)
+	escura.roughness = 0.95
+	var brasa := _mat(Color("#ff5a1a"), 0.4)
+	var olhos := _mat(Color("#ffb03a"), 0.5)
+	a["brasa"] = brasa
+	a["olhos"] = olhos
+	var partes := [
+		[Vector3(0.95, 0.2, 0.95), Vector3(0, 0.38, 0), escura],
+		[Vector3(0.7, 0.12, 0.7), Vector3(0, 0.54, 0), pedra],
+		[Vector3(0.58, 0.62, 0.58), Vector3(0, 0.9, 0), pedra],
+		[Vector3(0.62, 0.06, 0.62), Vector3(0, 0.78, 0), brasa],
+		[Vector3(0.62, 0.05, 0.62), Vector3(0, 1.02, 0), brasa],
+		[Vector3(0.82, 0.52, 0.74), Vector3(0, 1.46, 0), escura],
+		[Vector3(0.9, 0.1, 0.8), Vector3(0, 1.75, 0), pedra],
+		# chifres
+		[Vector3(0.12, 0.3, 0.12), Vector3(0.38, 1.9, -0.05), pedra],
+		[Vector3(0.12, 0.3, 0.12), Vector3(-0.38, 1.9, -0.05), pedra],
+		# olhos e boca (na frente, +Z local)
+		[Vector3(0.16, 0.08, 0.04), Vector3(0.18, 1.56, 0.38), olhos],
+		[Vector3(0.16, 0.08, 0.04), Vector3(-0.18, 1.56, 0.38), olhos],
+		[Vector3(0.4, 0.16, 0.06), Vector3(0, 1.34, 0.38), brasa],
+		[Vector3(0.5, 0.05, 0.08), Vector3(0, 1.25, 0.4), escura],
+	]
+	for pt: Array in partes:
+		var c := _caixa(pt[0], pt[2])
+		c.position = pt[1]
+		corpo.add_child(c)
 	var faixa := MeshInstance3D.new()
 	var bx := BoxMesh.new()
 	bx.size = Vector3(0.9, 0.01, 3.6)
@@ -288,7 +324,7 @@ func _criar_jato(sala: Sala, a: Dictionary) -> void:
 	mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mf.albedo_color = Color(COR_PERIGO.r, COR_PERIGO.g, COR_PERIGO.b, 0.2)
 	faixa.material_override = mf
-	faixa.position = dir * 2.0 + Vector3(0, 0.36, 0)
+	faixa.position = dir * 2.3 + Vector3(0, 0.36, 0)
 	faixa.rotation.y = atan2(dir.x, dir.z)
 	faixa.visible = false
 	no.add_child(faixa)
@@ -297,27 +333,27 @@ func _criar_jato(sala: Sala, a: Dictionary) -> void:
 	fogo.amount = 90
 	fogo.lifetime = 0.55
 	fogo.emitting = false
-	fogo.direction = dir + Vector3(0, 0.25, 0)
-	fogo.spread = 9.0
-	fogo.gravity = Vector3(0, 1.5, 0)
+	fogo.direction = dir + Vector3(0, -0.2, 0)
+	fogo.spread = 8.0
+	fogo.gravity = Vector3(0, 2.2, 0)
 	fogo.initial_velocity_min = 5.5
 	fogo.initial_velocity_max = 7.0
 	fogo.scale_amount_min = 2.0
 	fogo.scale_amount_max = 4.0
-	fogo.position.y = 0.55
+	fogo.position = dir * 0.45 + Vector3(0, 1.34, 0)
 	no.add_child(fogo)
 	a["fogo"] = fogo
 	var faisca: CPUParticles3D = m._fx("fogo", "aura", 1.0)
 	faisca.amount = 16
 	faisca.emitting = false
-	faisca.position.y = 0.55
+	faisca.position = dir * 0.42 + Vector3(0, 1.34, 0)
 	no.add_child(faisca)
 	a["faisca"] = faisca
 	var luz := OmniLight3D.new()
 	luz.light_color = Color("#ff6a2a")
 	luz.omni_range = 4.0
 	luz.light_energy = 0.3
-	luz.position = Vector3(0, 0.9, 0) + dir * 1.2
+	luz.position = Vector3(0, 1.2, 0) + dir * 1.4
 	no.add_child(luz)
 	a["luz"] = luz
 	sala.add_child(no)

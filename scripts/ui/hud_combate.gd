@@ -231,21 +231,32 @@ const NOMES_BUFF := {
 }
 
 
-## Cinto: 3 espaços com tecla, ícone e cargas.
+## Barra de atalhos: 6 espaços (teclas 1..6) com consumíveis, armas e escudos.
 func _cinto() -> void:
-	var pos := Vector2(300, size.y - 84)
-	for i in Bolsa.CINTO:
-		var r := Rect2(pos + Vector2(i * 48, 0), Vector2(42, 42))
-		draw_rect(r, Color(0, 0, 0, 0.5))
-		var tem: bool = i < m.bolsa.cinto.size()
-		draw_rect(r, Color(1, 0.75, 0.4, 0.7) if tem else Color(1, 1, 1, 0.15), false, 2.0)
-		if tem:
-			var it: Dictionary = m.bolsa.cinto[i]
+	var lado := 46.0
+	var pos := Vector2(300, size.y - 86)
+	var mao: Dictionary = m.bolsa.equipado["bolso"]
+	var escudo: Dictionary = m.bolsa.equipado["escudo"]
+	for i in Bolsa.ATALHOS:
+		var r := Rect2(pos + Vector2(i * (lado + 6), 0), Vector2(lado, lado))
+		var it: Dictionary = m.bolsa.atalhos[i] if i < m.bolsa.atalhos.size() else {}
+		draw_rect(r, Color(0, 0, 0, 0.55))
+		if it.is_empty():
+			draw_rect(r, Color(1, 1, 1, 0.13), false, 1.5)
+		else:
+			var cor := Itens.cor_raridade(it["raridade"])
+			var em_uso: bool = (is_same(it, mao) and m._usando_arma()) or is_same(it, escudo)
+			draw_rect(r, Color(cor.r * 0.18, cor.g * 0.18, cor.b * 0.18, 0.85))
 			var tex := Icones.de(it)
 			if tex:
 				draw_texture_rect(tex, r.grow(-3), false)
-			_texto("%d" % it["cargas"], r.position + Vector2(28, 38), 15, Color("#fff1d6"))
-		_texto(str(i + 1), r.position + Vector2(3, 13), 13, Color(1, 0.8, 0.5, 0.9))
+			if em_uso:
+				draw_rect(r.grow(2), Color(1, 0.62, 0.2, 0.95), false, 2.5)
+			else:
+				draw_rect(r, Color(cor.r, cor.g, cor.b, 0.75), false, 1.5)
+			if Itens.categoria(it) == "consumivel":
+				_texto("%d" % it["cargas"], r.position + Vector2(lado - 14, lado - 4), 15, Color("#fff1d6"))
+		_texto(str(i + 1), r.position + Vector2(4, 14), 13, Color(1, 0.8, 0.5, 0.95))
 
 
 ## Efeitos ativos (consumíveis) com o tempo que falta.

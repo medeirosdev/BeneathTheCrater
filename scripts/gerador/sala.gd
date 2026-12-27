@@ -864,6 +864,9 @@ func _armadilhas() -> void:
 		postas.append(c)
 		_ocupadas[c] = true
 		armadilhas.append({"tipo": tipo, "pos": p, "dir": dir, "fase": _rng.randf() * 4.0})
+		if tipo == "jato":
+			# o totem de fogo é sólido
+			obstaculos.append([Vector2(p.x, p.z), 0.45])
 
 
 # --- Segredos, eventos, gelo fino, elevador -----------------------------------------
@@ -1107,10 +1110,15 @@ func _corpos() -> void:
 	for c in def["corpos"]:
 		# formato antigo: só a posição
 		var info: Dictionary = c if c is Dictionary else {"pos": c, "itens": []}
+		novo_corpo(info)
+
+
+## Põe um corpo na sala montada (também no meio do jogo, quando alguém cai no co-op).
+func novo_corpo(info: Dictionary) -> void:
 		var p: Vector3 = info["pos"]
 		var corpo := _por(ModelosVoxel.obter("explorador_caido"), p + Vector3(0, 0.55, 0), 0.0)
 		corpo.rotation_degrees = Vector3(-90, _rng.randf_range(0, 360), 0)
-		if not (info["itens"] as Array).is_empty():
+		if not (info["itens"] as Array).is_empty() or info.get("moedas", 0) > 0 or info.get("almas", 0) > 0:
 			var melhor := 0
 			for it: Dictionary in info["itens"]:
 				melhor = maxi(melhor, it["raridade"])

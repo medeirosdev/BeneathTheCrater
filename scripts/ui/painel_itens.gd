@@ -15,6 +15,8 @@ signal escolhido(secao: int, indice: int)
 const TAM_SLOT := 88
 ## Tamanho do espaço (o inventário usa menor para caber a mochila).
 var tam_slot := TAM_SLOT
+## Opcional: item -> texto de uma etiqueta no canto (ex.: número do atalho).
+var marca_de: Callable
 
 var secoes: Array = []
 var sel_secao := 0
@@ -102,6 +104,16 @@ func montar(titulo: String, sub: String, novas: Array, rodape: String) -> void:
 	_pintar()
 
 
+## Retângulo (na tela) do espaço escolhido; vazio se não houver.
+func rect_selecionado() -> Rect2:
+	if sel_secao >= _slots.size() or sel >= (_slots[sel_secao] as Array).size():
+		return Rect2()
+	var slot: Control = _slots[sel_secao][sel]
+	if not is_instance_valid(slot) or not slot.is_inside_tree():
+		return Rect2()
+	return slot.get_global_rect()
+
+
 func item_selecionado() -> Dictionary:
 	if sel_secao >= secoes.size():
 		return {}
@@ -182,6 +194,21 @@ func _slot(si: int, i: int, it: Dictionary, sec: Dictionary) -> Control:
 		var r := EstiloUI.rotulo(rotulos[i], 12, Color(0.75, 0.78, 0.85, 0.9 if it.is_empty() else 0.6))
 		r.position = Vector2(2, -2)
 		fundo.add_child(r)
+	if not it.is_empty() and marca_de.is_valid():
+		var marca: String = marca_de.call(it)
+		if marca != "":
+			var selo := PanelContainer.new()
+			var es := StyleBoxFlat.new()
+			es.bg_color = Color("#f07a22")
+			es.set_corner_radius_all(3)
+			es.content_margin_left = 5
+			es.content_margin_right = 5
+			selo.add_theme_stylebox_override("panel", es)
+			selo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var lm := EstiloUI.rotulo(marca, 13, Color("#1a0f05"))
+			selo.add_child(lm)
+			selo.position = Vector2(tam_slot - 30, -2)
+			fundo.add_child(selo)
 	if it.has("_tag"):
 		var tag := EstiloUI.rotulo(it["_tag"], 12, EstiloUI.AMBAR)
 		tag.position = Vector2(2, tam_slot - 28)

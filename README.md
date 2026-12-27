@@ -29,7 +29,8 @@ Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com 
 | Q | alternar entre a arma da mão e a bolsa |
 | F | arremessar a bolsa, que explode ativando os itens de dentro |
 | R | beber um frasco de cura |
-| 1-3 | consumíveis do cinto |
+| 1-6 | barra de atalhos: consumíveis, armas e escudos (no inventário, o número põe o item no atalho) |
+| Rodinha do mouse | zoom da câmera |
 | E | interagir: pegar, abrir baú, revirar corpo, sentar na fogueira |
 | Tab / I | inventário |
 | K | árvore de passivas (gasta almas) |
@@ -151,10 +152,10 @@ Com escudo, a guarda cobre um arco maior à frente e gasta menos postura.
 
 De 2 a 4 exploradores na mesma rede. No menu, abra **Co-op em rede (LAN)** e digite seu nome e a arma inicial.
 
-- **Quem hospeda** clica em *Hospedar*. O painel mostra o IP e a porta (7777). Quando todos tiverem entrado, clique em *Começar*; a semente é opcional.
+- **Quem hospeda** clica em *Hospedar*. O painel mostra o IP e a porta (24680). Quando todos tiverem entrado, clique em *Começar*; a semente é opcional.
 - **Quem entra** digita o IP do anfitrião e clica em *Entrar*.
 
-O anfitrião controla os inimigos, as salas, a descida e os eventos. Cada um defende e apara do próprio lado, e o loot é individual. Os inimigos ganham vida conforme o número de jogadores e miram o explorador vivo mais próximo. Quem cai volta na mesma sala. No co-op, o jogo não pausa. Se a conexão falhar, libere a porta UDP 7777 no firewall.
+O anfitrião controla os inimigos, as salas, a descida e os eventos. Cada um defende e apara do próprio lado, e o loot é individual. Os inimigos ganham vida conforme o número de jogadores e miram o explorador vivo mais próximo. Quem cai volta na mesma sala. No co-op, o jogo não pausa. Se a conexão falhar, libere a porta UDP 24680 no firewall.
 
 ## Itens
 Os itens são gerados combinando mais de 25 bases, 13 materiais, 12 prefixos, 12 sufixos e 5 raridades ([`itens.gd`](scripts/jogo/itens.gd)). Isso dá milhares de itens com nome próprio, como *Machado de Obsidiana Faminto do Explorador*. Há ainda 13 lendários únicos com poderes próprios, por exemplo o *Capacete do Vigia Selado*, que revela o mapa, e o *Medalhão da Segunda Chance*.

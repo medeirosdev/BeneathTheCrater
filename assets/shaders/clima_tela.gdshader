@@ -132,5 +132,8 @@ void fragment() {
 	else if (modo == 5) c = aurora(uv);
 	else if (modo == 6) c = almas(uv);
 	else if (modo == 7) c = tremor(uv);
+	// só nos cantinhos: o meio da tela fica sempre limpo para jogar
+	float d = length((uv - 0.5) * 2.0);
+	c.a *= smoothstep(0.8, 1.38, d);
 	COLOR = c;
 }

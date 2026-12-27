@@ -37,6 +37,9 @@ func _ready() -> void:
 			_escolher_arma(0)  # teclas de fora não apertam botões
 		if "--painel=coop" in OS.get_cmdline_user_args():
 			_abrir_coop()
+		if "--painel=coop_host" in OS.get_cmdline_user_args():
+			_abrir_coop()
+			_painel_coop._hospedar()
 
 
 ## Teste do co-op sem clicar: --coop_host=SEED (começa quando houver 2)

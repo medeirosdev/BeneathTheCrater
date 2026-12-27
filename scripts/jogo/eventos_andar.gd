@@ -90,8 +90,8 @@ func _particulas(tam: Vector3, cor: Color, qtd: int, vida: float) -> CPUParticle
 
 func mult_visao() -> float:
 	match atual:
-		"nevoa": return lerpf(1.0, 0.55, _intens)
-		"aurora": return lerpf(1.0, 0.8, _intens)
+		"nevoa": return lerpf(1.0, 0.8, _intens)
+		"aurora": return lerpf(1.0, 0.9, _intens)
 	return 1.0
 
 
@@ -199,9 +199,9 @@ func _seguro() -> bool:
 func _processar_atual(delta: float) -> void:
 	var alvo_dens: float = 0.05 if m.sala.escuro else 0.025
 	match atual:
-		"nevasca": alvo_dens = 0.09
-		"nevoa": alvo_dens = 0.16
-		"chuva": alvo_dens = 0.05
+		"nevasca": alvo_dens = 0.05
+		"nevoa": alvo_dens = 0.065
+		"chuva": alvo_dens = 0.035
 	if m._env:
 		m._env.volumetric_fog_density = move_toward(m._env.volumetric_fog_density, alvo_dens, delta * 0.02)
 	Som.vento_extra = move_toward(Som.vento_extra, 1.0 if atual in ["nevasca", "chuva"] else 0.0, delta * 0.3)

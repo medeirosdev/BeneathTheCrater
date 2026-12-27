@@ -6,8 +6,10 @@ extends RefCounted
 ## Quando o explorador morre, tudo fica com o corpo.
 
 const MAX_ESPACOS := 12
-## Espaços do cinto (consumíveis, teclas 1..3).
-const CINTO := 3
+## Espaços do cinto (consumíveis). Eles aparecem na barra de atalhos.
+const CINTO := 6
+## Barra de atalhos (teclas 1..6): consumíveis, armas e escudos.
+const ATALHOS := 6
 
 const ELEMENTOS := {
 	"fogo": {"nome": "Fogo", "cor": Color("#ff7a1f"), "efeito": "queimam"},
@@ -32,12 +34,18 @@ const ESTOQUE := 18
 var estoque: Array[Dictionary] = []
 ## Consumíveis no cinto (iguais se empilham somando as cargas).
 var cinto: Array[Dictionary] = []
+## Atalhos 1..6: referências a itens que o explorador carrega ({} = vazio).
+var atalhos: Array = []
 ## Equipamento: "bolsa", "capacete", "amuleto" e "bolso" (uma arma de reserva
 ## para quando a bolsa é arremessada). Dictionary vazio = nada.
 ## Stats somados da árvore passiva do explorador (entram em stat()).
 var passivas: Dictionary = {}
 ## "bolso" é a arma na MÃO (nome antigo mantido nos dados).
 var equipado := {"bolsa": Itens.saco_inicial(), "capacete": {}, "amuleto": {}, "bolso": Itens.arma_inicial(), "escudo": {}}
+
+
+func _init() -> void:
+	arrumar_atalhos()
 
 
 func capacidade() -> int:
@@ -290,3 +298,68 @@ func descricao_golpe() -> String:
 static func _romano(n: int) -> String:
 	var r := ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 	return r[n] if n < r.size() else str(n)
+
+
+# --- Barra de atalhos ---------------------------------------------------------------
+
+## Pode ir num atalho? (consumível, arma ou escudo)
+static func cabe_no_atalho(item: Dictionary) -> bool:
+	return Itens.categoria(item) in ["consumivel", "arma", "escudo"]
+
+
+## O explorador ainda carrega este item (mesma instância)?
+func carrega(item: Dictionary) -> bool:
+	if item.is_empty():
+		return false
+	for lista: Array in [cinto, itens, estoque]:
+		for it in lista:
+			if is_same(it, item):
+				return true
+	for slot: String in equipado:
+		if is_same(equipado[slot], item):
+			return true
+	return false
+
+
+func indice_atalho(item: Dictionary) -> int:
+	for i in atalhos.size():
+		if is_same(atalhos[i], item):
+			return i
+	return -1
+
+
+## Põe o item num atalho livre (se couber e ainda não estiver na barra).
+func auto_atalho(item: Dictionary) -> void:
+	if item.is_empty() or not cabe_no_atalho(item) or indice_atalho(item) >= 0:
+		return
+	for i in atalhos.size():
+		if (atalhos[i] as Dictionary).is_empty():
+			atalhos[i] = item
+			return
+
+
+## Coloca (ou tira, se já estava ali) o item no atalho `i`.
+func definir_atalho(i: int, item: Dictionary) -> void:
+	if i < 0 or i >= ATALHOS:
+		return
+	if is_same(atalhos[i], item):
+		atalhos[i] = {}
+		return
+	var antes := indice_atalho(item)
+	if antes >= 0:
+		# troca de lugar com o que estava no destino
+		atalhos[antes] = atalhos[i]
+	atalhos[i] = item
+
+
+## Tira o que não está mais com o explorador e garante consumíveis e a arma da mão.
+func arrumar_atalhos() -> void:
+	while atalhos.size() < ATALHOS:
+		atalhos.append({})
+	for i in atalhos.size():
+		if not carrega(atalhos[i]):
+			atalhos[i] = {}
+	for c in cinto:
+		auto_atalho(c)
+	auto_atalho(equipado["bolso"])
+

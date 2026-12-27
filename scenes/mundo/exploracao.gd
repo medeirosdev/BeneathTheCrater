@@ -173,6 +173,9 @@ var _seed := 0
 var _numero := 1
 var _camera: Camera3D
 var _dist_camera := 12.0
+## Zoom da rodinha do mouse (multiplica a distância da câmera).
+var _zoom := 1.0
+var _zoom_alvo := 1.0
 var _tremor := 0.0
 var _transicao := false
 var _morto := false
@@ -1230,6 +1233,8 @@ func _descer() -> void:
 func _process(delta: float) -> void:
 	var t0 := Time.get_ticks_usec()
 	_processar(delta)
+	if _painel.visible and _cartao.visible:
+		_seguir_cartao()
 	if _perf:
 		_perf_script += Time.get_ticks_usec() - t0
 		_medir(delta)
@@ -1366,6 +1371,15 @@ func _processar(delta: float) -> void:
 					_alternar_inventario()
 			"corrompido":
 				pass
+			"totem":
+				# um totem de fogo do lado do explorador, cuspindo para perto dele
+				var pt := jogador.position + Vector3(-2.2, 0, -0.6)
+				pt.y = 0.0
+				sala.armadilhas.append({"tipo": "jato", "pos": pt, "dir": Vector3(1, 0, 0), "fase": 3.1})
+				armadilhas.preparar(sala)
+				for b in ["bomba_brasa", "facas", "oleo_brasa"]:
+					bolsa.guardar_cinto(Itens.consumivel(b))
+				_atualizar_bolsa()
 			"arco":
 				var rng_a := RandomNumberGenerator.new()
 				rng_a.seed = 5
@@ -2067,8 +2081,11 @@ func _posicionar_camera(delta: float) -> void:
 	# Enquadra a sala inteira (estilo diorama), puxando um pouco para o jogador.
 	# salas pequenas: diorama inteiro; salas grandes: a câmera segue você
 	var maior := maxf(sala.w, sala.d)
-	_dist_camera = 8.0 + minf(maior, 7.0) * 1.6
+	_zoom = lerpf(_zoom, _zoom_alvo, minf(1.0, delta * 8.0))
+	_dist_camera = (8.0 + minf(maior, 7.0) * 1.6) * _zoom
 	var seguir := 0.45 if maior <= 6.0 else 0.92
+	# com zoom perto a câmera gruda no explorador
+	seguir = lerpf(seguir, 1.0, clampf((1.0 - _zoom) * 2.5, 0.0, 1.0))
 	var alvo := Vector3.ZERO.lerp(jogador.position, seguir) + Vector3(0, 0.4, 0)
 	_folga_camera = _folga_camera.lerp(Vector3(_vel.x, 0, _vel.z) * 0.16 * seguir, minf(1.0, delta * 3.0))
 	var desejada := alvo + _folga_camera + off
@@ -3068,6 +3085,94 @@ func _voar_item(item: Dictionary, origem: Vector3) -> void:
 			_atualizar_bolsa()))
 
 
+# --- Barra de atalhos (1..6) -------------------------------------------------------
+
+## Tecla 1..6: usa o consumível, empunha a arma ou equipa o escudo do atalho.
+func _usar_atalho(i: int) -> void:
+	bolsa.arrumar_atalhos()
+	var it: Dictionary = bolsa.atalhos[i]
+	if it.is_empty():
+		_avisar_item("Atalho [%d] vazio  ·  no inventário (Tab), passe o mouse num item e aperte %d" % [i + 1, i + 1])
+		Som.ui("nao")
+		return
+	match Itens.categoria(it):
+		"consumivel":
+			for k in bolsa.cinto.size():
+				if is_same(bolsa.cinto[k], it):
+					_usar_cinto(k)
+					return
+		"arma":
+			_empunhar(it)
+		"escudo":
+			_empunhar_escudo(it)
+
+
+## Põe a arma do atalho na mão; a que estava na mão vai para o lugar dela.
+func _empunhar(it: Dictionary) -> void:
+	if _morto or _transicao or _loja_aberta or _acao_t > 0.0 or _carregando:
+		return
+	if is_same(bolsa.equipado["bolso"], it):
+		if not _usando_arma():
+			_trocar_arma()
+		return
+	var antiga: Dictionary = bolsa.equipado["bolso"]
+	if not _trocar_de_lugar(it, antiga):
+		return
+	bolsa.equipado["bolso"] = it
+	arma_ativa = true
+	_combo = 0
+	Som.tocar("equipar", jogador.position, -3.0)
+	_avisar_item("Na mão: %s" % it["nome"])
+	_atualizar_bolsa()
+	if _inv_aberto:
+		_desenhar_inventario()
+
+
+func _empunhar_escudo(it: Dictionary) -> void:
+	if _morto or _transicao or _loja_aberta or _acao_t > 0.0:
+		return
+	if is_same(bolsa.equipado["escudo"], it):
+		_avisar_item("%s já está no braço" % it["nome"])
+		return
+	if not _trocar_de_lugar(it, bolsa.equipado["escudo"]):
+		return
+	bolsa.equipado["escudo"] = it
+	Som.tocar("equipar", jogador.position, -3.0)
+	_avisar_item("No braço: %s" % it["nome"])
+	_atualizar_bolsa()
+	if _inv_aberto:
+		_desenhar_inventario()
+
+
+## Tira `it` da bolsa/mochila e põe `antigo` no lugar (se houver). false = não achou.
+func _trocar_de_lugar(it: Dictionary, antigo: Dictionary) -> bool:
+	for lista: Array in [bolsa.itens, bolsa.estoque]:
+		for k in lista.size():
+			if is_same(lista[k], it):
+				if antigo.is_empty():
+					lista.remove_at(k)
+				else:
+					lista[k] = antigo
+				return true
+	return false
+
+
+## Número no inventário: põe o item escolhido naquele atalho.
+func _atalho_selecionado(i: int) -> void:
+	var it := _painel.item_selecionado()
+	if it.is_empty():
+		return
+	if not Bolsa.cabe_no_atalho(it):
+		_avisar_item("Só consumíveis, armas e escudos vão nos atalhos")
+		Som.ui("nao")
+		return
+	var tinha := is_same(bolsa.atalhos[i], it)
+	bolsa.definir_atalho(i, it)
+	_avisar_item(("%s saiu do atalho [%d]" if tinha else "%s no atalho [%d]") % [it["nome"], i + 1])
+	Som.ui("mover")
+	_desenhar_inventario()
+
+
 # --- Cinto (consumíveis) ------------------------------------------------------------
 
 ## Teclas 1..3: usa o consumível daquele espaço do cinto.
@@ -3425,7 +3530,7 @@ func _desenhar_fogueira() -> void:
 		{"titulo": "ARMA NA MÃO", "itens": [arma] if not arma.is_empty() else [{}], "rotulos": ["Mão"], "colunas": 1},
 		{"titulo": "GEMAS NA MOCHILA  %d" % gemas.size() + ("  ·  nenhuma: elas aparecem raramente pelos andares" if gemas.is_empty() else ""), "itens": gemas, "colunas": 7, "vagas": maxi(7, gemas.size())},
 	], rodape)
-	_mostrar_cartao(_painel.item_selecionado(), "selecionado")
+	_mostrar_cartao(_painel.item_selecionado())
 
 
 func _fundir_selecionada() -> void:
@@ -4445,7 +4550,11 @@ func _morrer() -> void:
 	_buffs.clear()
 	_caidos.append({"n": explorador_n, "arma": _arma().duplicate(true), "passivas": bolsa.passivas.duplicate()})
 	var deixados := bolsa.esvaziar()
-	sala.def["corpos"].append({"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados, "moedas": moedas, "almas": almas})
+	var corpo := {"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados, "moedas": moedas, "almas": almas}
+	sala.def["corpos"].append(corpo)
+	if coop:
+		# no co-op a sala não é remontada: o corpo precisa aparecer já
+		sala.novo_corpo(corpo)
 	moedas = 0
 	almas = 0
 	_atualizar_moedas()
@@ -4602,18 +4711,19 @@ func _pegar(entrada: Dictionary) -> void:
 	var origem_voo := no_item.global_position + Vector3(0, 0.35, 0) if is_instance_valid(no_item) else jogador.position
 	if Itens.categoria(item) == "consumivel":
 		if not bolsa.guardar_cinto(item):
-			_avisar_item("O cinto está cheio (3 tipos)")
+			_avisar_item("O cinto está cheio (%d tipos)" % Bolsa.CINTO)
 			Som.ui("nao")
 			return
 		sala.pegar_item(entrada)
 		_voar_item(item, origem_voo)
 		Som.tocar("item_pegar", jogador.position, -4.0, 1.2)
-		var idx := 0
-		for k in bolsa.cinto.size():
-			if bolsa.cinto[k]["base"] == item["base"]:
-				idx = k
-		_avisar_item("%s no cinto  ·  [%d]" % [item["nome"], idx + 1])
-		_dica("cinto", "Consumíveis vão no cinto: aperte [1], [2] ou [3] para usar.")
+		_atualizar_bolsa()
+		var idx := -1
+		for c in bolsa.cinto:
+			if c["base"] == item["base"]:
+				idx = bolsa.indice_atalho(c)
+		_avisar_item("%s no cinto%s" % [item["nome"], ("  ·  [%d]" % (idx + 1)) if idx >= 0 else "  ·  barra cheia: ponha num atalho pelo inventário"])
+		_dica("cinto", "A barra de baixo usa as teclas 1 a 6. No inventário, passe o mouse num item e aperte o número para pôr ali.")
 		return
 	_voar_item(item, origem_voo)
 	if Itens.categoria(item) == "arma" and (mao.is_empty() or (mao["material"] == "ferro_velho" and mao["raridade"] == 0)):
@@ -4665,6 +4775,8 @@ func _pegar(entrada: Dictionary) -> void:
 		print("[bot] pegou %s (%s) -> %s" % [item["nome"], Itens.RARIDADES[item["raridade"]]["nome"], bolsa.descricao_golpe()])
 	var cor_el := bolsa.elementos()
 	_explosao(item["pos"] if item.has("pos") else jogador.position + Vector3(0, 0.5, 0), cor_el if not cor_el.is_empty() else ["fogo"], 0.4)
+	if bolsa.carrega(item):
+		bolsa.auto_atalho(item)
 	_atualizar_bolsa()
 
 
@@ -4755,26 +4867,87 @@ func _mostrar_cartao(item: Dictionary, titulo_extra := "") -> void:
 	_cartao.visible = true
 	_cartao_icone.texture = Icones.de(item)
 	var cor := Itens.cor_raridade(item["raridade"])
-	(_cartao.get_theme_stylebox("panel") as StyleBoxFlat).border_color = cor
+	var est := _cartao.get_theme_stylebox("panel") as StyleBoxFlat
+	est.border_color = Color(cor.r, cor.g, cor.b, 0.85)
+	est.bg_color = Color(0.02 + cor.r * 0.05, 0.025 + cor.g * 0.05, 0.04 + cor.b * 0.05, 0.96)
+	est.shadow_color = Color(cor.r, cor.g, cor.b, 0.22)
+	var hc := cor.to_html(false)
+	var cat := Itens.categoria(item)
 	var t := ""
 	if titulo_extra != "":
-		t += "[color=#7d8696]%s[/color]\n" % titulo_extra
-	t += "[font_size=24][color=#%s]%s[/color][/font_size]\n" % [cor.to_html(false), item["nome"]]
-	t += "[color=#%s]%s[/color] [color=#7d8696]· %s[/color]\n" % [cor.to_html(false), Itens.RARIDADES[item["raridade"]]["nome"], Itens.nome_categoria(item)]
-	for linha in Itens.linhas(item):
-		t += "  %s\n" % linha
-	if not Bolsa.vai_dentro(item) and Itens.categoria(item) not in ["consumivel", "gema"]:
-		var atual: Dictionary = bolsa.equipado[Itens.categoria(item)]
-		if atual != item:
-			if atual.is_empty():
-				t += "[color=#5fe35f]Slot vazio[/color]\n"
-			else:
-				var dif := Itens.poder(item) - Itens.poder(atual)
-				t += "[color=#%s]%s que %s[/color]\n" % ["5fe35f" if dif > 0 else "ff6a5a", "Melhor" if dif > 0 else "Pior", atual["nome"]]
+		t += "[font_size=12][color=#7d8696]%s[/color][/font_size]\n" % titulo_extra.to_upper()
+	t += "[font_size=24][color=#%s]%s[/color][/font_size]\n" % [hc, item["nome"]]
+	t += "[font_size=14][color=#%s]%s[/color][color=#7d8696]  ·  %s[/color][/font_size]\n" % [hc, Itens.RARIDADES[item["raridade"]]["nome"], Itens.nome_categoria(item)]
+	var at := bolsa.indice_atalho(item)
+	if at >= 0:
+		t += "[font_size=13][color=#f0a050]◆ atalho [%d][/color][/font_size]\n" % (at + 1)
+	t += "[color=#ffffff1e]──────────────────────[/color]\n"
+	# com quem comparar: arma da mão ou o que está no mesmo espaço
+	var atual: Dictionary = {}
+	if cat == "arma":
+		atual = bolsa.equipado["bolso"]
+	elif bolsa.equipado.has(cat):
+		atual = bolsa.equipado[cat]
+	var comparar := not atual.is_empty() and not is_same(atual, item) and cat not in ["consumivel", "gema", "essencia"]
+	var linhas := Itens.linhas(item)
+	var n_stats := 0
+	if cat not in ["consumivel", "gema"]:
+		for k: String in Itens.STATS_NOMES:
+			if not item["stats"].has(k):
+				continue
+			n_stats += 1
+			var v: float = item["stats"][k]
+			var txt := _valor_stat(k, v)
+			var linha := "[color=%s]%s[/color] [color=#c9c3b4]%s[/color]" % ["#9fe39a" if v >= 0 else "#ff7a6a", txt, Itens.STATS_NOMES[k]]
+			if comparar:
+				var dif: float = v - float(atual["stats"].get(k, 0.0))
+				if absf(dif) > 0.001:
+					linha += "  [font_size=13][color=%s]%s %s[/color][/font_size]" % ["#5fe35f" if dif > 0 else "#ff6a5a", "▲" if dif > 0 else "▼", _valor_stat(k, absf(dif)).trim_prefix("+")]
+			t += linha + "\n"
+		if comparar:
+			for k: String in atual["stats"]:
+				if not item["stats"].has(k) and Itens.STATS_NOMES.has(k):
+					t += "[color=#6b6f78]—  %s[/color]  [font_size=13][color=#ff6a5a]▼ %s[/color][/font_size]\n" % [Itens.STATS_NOMES[k], _valor_stat(k, absf(float(atual["stats"][k]))).trim_prefix("+")]
+	for i in range(n_stats, linhas.size()):
+		t += "[color=#d8c8f0]%s[/color]\n" % linhas[i]
+	if comparar:
+		var dif_p := Itens.poder(item) - Itens.poder(atual)
+		t += "[font_size=14][color=%s]%s que %s[/color][/font_size]\n" % ["#5fe35f" if dif_p > 0 else "#ff6a5a", "No geral, melhor" if dif_p > 0 else "No geral, pior", atual["nome"]]
+	elif atual.is_empty() and cat not in ["consumivel", "gema", "essencia", "arma"]:
+		t += "[font_size=14][color=#5fe35f]Espaço vazio: vale equipar[/color][/font_size]\n"
 	if item.get("texto", "") != "":
-		t += "[i][color=#9aa3b2]\"%s\"[/color][/i]\n" % item["texto"]
-	t += "[color=#d4a94a]vale ~%d moedas[/color]" % item["preco"]
+		t += "[i][color=#8f97a6]\"%s\"[/color][/i]\n" % item["texto"]
+	t += "[color=#d4a94a]◆ vale ~%d moedas[/color]" % item["preco"]
+	if _inv_aberto and not _sentado:
+		t += "\n[font_size=12][color=#6b7280]E usar/equipar · 1-6 atalho · X largar[/color][/font_size]"
 	_cartao_texto.text = t
+	_cartao.reset_size()
+
+
+func _valor_stat(k: String, v: float) -> String:
+	if k in Itens.PERCENTUAIS:
+		return "%+d%%" % roundi(v * 100.0)
+	if k == "capacidade":
+		return "%d" % int(v)
+	if is_equal_approx(v, roundf(v)):
+		return "%+d" % int(v)
+	return "%+.1f" % v
+
+
+## Com um painel aberto, o cartão fica colado no item sob o mouse/seleção.
+func _seguir_cartao() -> void:
+	var r: Rect2 = _painel.rect_selecionado()
+	if r.size == Vector2.ZERO:
+		return
+	var tela := get_viewport().get_visible_rect().size
+	_cartao.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	var tam := _cartao.get_combined_minimum_size()
+	_cartao.size = tam
+	var x := r.end.x + 14.0
+	if x + tam.x > tela.x - 8.0:
+		x = r.position.x - tam.x - 14.0
+	var y := clampf(r.position.y - 12.0, 8.0, maxf(8.0, tela.y - tam.y - 8.0))
+	_cartao.position = Vector2(maxf(8.0, x), y)
 
 
 ## Cartão: canto de baixo à direita (item no chão) ou ao lado do painel aberto.
@@ -4802,6 +4975,7 @@ var _fala_loja := ""
 
 func _abrir_loja() -> void:
 	_loja_aberta = true
+	_painel.marca_de = Callable()
 	_painel.tam_slot = PainelItens.TAM_SLOT
 	_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
 	_painel.visible = true
@@ -4895,6 +5069,9 @@ func _alternar_inventario() -> void:
 	_retrato_inv.visible = _inv_aberto and not _sentado
 	if _inv_aberto:
 		_painel.tam_slot = 70
+		_painel.marca_de = func(it: Dictionary) -> String:
+			var i := bolsa.indice_atalho(it)
+			return str(i + 1) if i >= 0 else ""
 		if _sentado:
 			_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
 		else:
@@ -4930,7 +5107,7 @@ func _desenhar_inventario() -> void:
 		_desenhar_fogueira()
 		return
 	rodape = "[color=#e9dfc8]%s[/color]\n" % bolsa.descricao_golpe()
-	rodape += "[color=#7d8696]Setas/mouse escolhem · E usar/equipar · T bolsa⇄mochila · O organizar · Q pôr na mão · X largar · Tab fecha[/color]"
+	rodape += "[color=#7d8696]Mouse/setas escolhem · E usar/equipar · 1-6 pôr no atalho · T bolsa⇄mochila · O organizar · Q pôr na mão · X largar · Tab fecha[/color]"
 	var titulo_dentro := "DENTRO DA BOLSA  %d/%d  ·  entra no golpe" % [bolsa.itens.size(), bolsa.capacidade()]
 	if bolsa.itens.is_empty():
 		titulo_dentro = "DENTRO DA BOLSA  0/%d  ·  vazia: o golpe é só peso" % bolsa.capacidade()
@@ -4942,7 +5119,7 @@ func _desenhar_inventario() -> void:
 	var stats := "[color=#9aa3b2]vida [color=#f3e9d2]%d[/color] · defesa [color=#f3e9d2]%d[/color] · luz [color=#f3e9d2]%d[/color]\ncrítico [color=#f3e9d2]%d%%[/color] · alcance [color=#f3e9d2]%.1f[/color] · almas [color=#c9a0ff]%d[/color][/color]" % [
 		_vida_max(), int(bolsa.stat("defesa")), int(bolsa.stat("luz")), roundi(bolsa.stat("critico") * 100.0), 2.0 + bolsa.stat("alcance"), almas]
 	_retrato_inv.atualizar(bolsa, "Explorador nº %d" % explorador_n, stats)
-	_mostrar_cartao(_painel.item_selecionado(), "selecionado")
+	_mostrar_cartao(_painel.item_selecionado())
 
 
 ## E no inventário: equipa/usa o item escolhido (da mochila ou da bolsa).
@@ -5070,6 +5247,7 @@ func _largar_selecionado() -> void:
 
 ## Atualiza a aura da bolsa, a luz, as partículas e o HUD conforme os itens.
 func _atualizar_bolsa() -> void:
+	bolsa.arrumar_atalhos()
 	var cor := bolsa.cor_aura()
 	jogador.definir_aura(Color(cor.r, cor.g, cor.b, cor.a * 0.4), ["bolsa"])
 	_luz_bolsa.light_color = Color(cor.r, cor.g, cor.b)
@@ -5417,18 +5595,20 @@ func _criar_hud() -> void:
 	var est_c := StyleBoxFlat.new()
 	est_c.bg_color = Color(0.025, 0.03, 0.045, 0.94)
 	est_c.border_color = Color(1, 1, 1, 0.2)
-	est_c.set_border_width_all(2)
-	est_c.set_corner_radius_all(6)
+	est_c.set_border_width_all(1)
+	est_c.border_width_top = 4
+	est_c.set_corner_radius_all(7)
 	est_c.set_content_margin_all(16)
 	est_c.shadow_color = Color(0, 0, 0, 0.5)
 	est_c.shadow_size = 12
 	_cartao.add_theme_stylebox_override("panel", est_c)
 	_cartao.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cartao.z_index = 50
 	var linha := HBoxContainer.new()
 	linha.add_theme_constant_override("separation", 14)
 	_cartao.add_child(linha)
 	_cartao_icone = TextureRect.new()
-	_cartao_icone.custom_minimum_size = Vector2(132, 132)
+	_cartao_icone.custom_minimum_size = Vector2(104, 104)
 	_cartao_icone.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_cartao_icone.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_cartao_icone.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -5437,7 +5617,7 @@ func _criar_hud() -> void:
 	_cartao_texto.bbcode_enabled = true
 	_cartao_texto.fit_content = true
 	_cartao_texto.scroll_active = false
-	_cartao_texto.custom_minimum_size = Vector2(300, 0)
+	_cartao_texto.custom_minimum_size = Vector2(290, 0)
 	_cartao_texto.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_cartao_texto.add_theme_font_size_override("normal_font_size", 17)
 	_cartao_texto.add_theme_font_size_override("italics_font_size", 16)
@@ -5467,7 +5647,7 @@ func _criar_hud() -> void:
 			_fundir_selecionada()
 		else:
 			Som.ui("mover")
-			_mostrar_cartao(_painel.item_selecionado(), "selecionado"))
+			_mostrar_cartao(_painel.item_selecionado()))
 
 	_hud_titulo = _rotulo(camada, Vector2.ZERO, 54, Color("#f3e9d2"))
 	_hud_titulo.add_theme_font_override("font", EstiloUI.fonte("titulo"))
@@ -5486,7 +5666,7 @@ func _criar_hud() -> void:
 	var ajuda := _rotulo(camada, Vector2.ZERO, 14, Color("#8a93a3"))
 	_hud_ajuda = ajuda
 	_ancorar(ajuda, Control.PRESET_BOTTOM_LEFT, 40, -32, 1500, -12)
-	ajuda.text = "WASD andar · Mouse mira · Clique golpe (segurar = forte · arco: puxar) · Direito guarda/aparar · Shift rolar · Q arma/bolsa · C agachar · R frasco · 1-3 cinto · F arremessar bolsa · E interagir · Tab bolsa · K árvore · M mapa · F1 ajuda · Esc pausa"
+	ajuda.text = "WASD andar · Mouse mira · Clique golpe (segurar = forte · arco: puxar) · Direito guarda/aparar · Shift rolar · Q arma/bolsa · C agachar · R frasco · 1-6 atalhos · rodinha zoom · F arremessar bolsa · E interagir · Tab bolsa · K árvore · M mapa · F1 ajuda · Esc pausa"
 
 	_hud_narrador = _rotulo(camada, Vector2.ZERO, 14, Color("#8f7fd8"))
 	_ancorar(_hud_narrador, Control.PRESET_BOTTOM_RIGHT, -420, -32, -24, -12)
@@ -5631,7 +5811,9 @@ func _unhandled_input(evento: InputEvent) -> void:
 			else:
 				_guarda_soltar()
 		elif mb.pressed and mb.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			_trocar_arma()
+			# rodinha: zoom (pra cima aproxima)
+			var passo := -0.08 if mb.button_index == MOUSE_BUTTON_WHEEL_UP else 0.08
+			_zoom_alvo = clampf(_zoom_alvo + passo * maxf(1.0, mb.factor), 0.5, 1.45)
 		return
 	if not (evento is InputEventKey and evento.pressed and not evento.echo):
 		return
@@ -5656,6 +5838,12 @@ func _unhandled_input(evento: InputEvent) -> void:
 			KEY_E, KEY_ENTER, KEY_KP_ENTER: _fundir_selecionada() if _sentado else _usar_selecionado()
 			KEY_T: _transferir_selecionado()
 			KEY_O: _organizar()
+			KEY_1, KEY_KP_1: _atalho_selecionado(0)
+			KEY_2, KEY_KP_2: _atalho_selecionado(1)
+			KEY_3, KEY_KP_3: _atalho_selecionado(2)
+			KEY_4, KEY_KP_4: _atalho_selecionado(3)
+			KEY_5, KEY_KP_5: _atalho_selecionado(4)
+			KEY_6, KEY_KP_6: _atalho_selecionado(5)
 			KEY_R:
 				if _sentado and _fogueira_atual == sala.fogueira_pos:
 					_levantar()
@@ -5685,12 +5873,12 @@ func _unhandled_input(evento: InputEvent) -> void:
 			_mapa.abrir()
 		KEY_F:
 			_arremessar()
-		KEY_1, KEY_KP_1:
-			_usar_cinto(0)
-		KEY_2, KEY_KP_2:
-			_usar_cinto(1)
-		KEY_3, KEY_KP_3:
-			_usar_cinto(2)
+		KEY_1, KEY_KP_1: _usar_atalho(0)
+		KEY_2, KEY_KP_2: _usar_atalho(1)
+		KEY_3, KEY_KP_3: _usar_atalho(2)
+		KEY_4, KEY_KP_4: _usar_atalho(3)
+		KEY_5, KEY_KP_5: _usar_atalho(4)
+		KEY_6, KEY_KP_6: _usar_atalho(5)
 		KEY_E:
 			if _interacao.is_valid() and not _transicao and not _morto:
 				_interacao.call()

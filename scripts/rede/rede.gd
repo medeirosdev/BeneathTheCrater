@@ -8,7 +8,7 @@ signal conectado
 signal falhou(motivo: String)
 signal desconectado(motivo: String)
 
-const PORTA := 7777
+const PORTA := 24680
 const MAX_JOGADORES := 4
 ## Cor do capuz de cada jogador (o anfitrião é laranja, o capuz original).
 const CORES := [Color("#ff8a2a"), Color("#3aa8ff"), Color("#5fe35f"), Color("#c070ff")]
@@ -85,11 +85,20 @@ func _fechar() -> void:
 
 ## IPs desta máquina na rede local (para mostrar a quem vai hospedar).
 func meus_ips() -> Array[String]:
-	var lista: Array[String] = []
+	# rede de casa primeiro; pontes virtuais (Docker, 172.16-31) só se não houver outra
+	var casa: Array[String] = []
+	var virtuais: Array[String] = []
 	for ip in IP.get_local_addresses():
-		if ip.count(".") == 3 and not ip.begins_with("127.") and not ip.begins_with("169.254"):
-			lista.append(ip)
-	return lista
+		if ip.count(".") != 3 or ip.begins_with("127.") or ip.begins_with("169.254"):
+			continue
+		var p := ip.split(".")
+		if p[0] == "172" and int(p[1]) >= 16 and int(p[1]) <= 31:
+			virtuais.append(ip)
+		elif ip.begins_with("192.168.") or ip.begins_with("10."):
+			casa.push_front(ip)
+		else:
+			casa.append(ip)
+	return casa if not casa.is_empty() else virtuais
 
 
 func cor_de(id: int) -> Color:
@@ -98,14 +107,27 @@ func cor_de(id: int) -> Color:
 
 func definir_arma(base: String) -> void:
 	arma_local = base
-	if not em_rede():
+	_reenviar_meus_dados()
+
+
+func definir_nome(nome: String) -> void:
+	nome = nome.strip_edges()
+	nome_local = nome if nome != "" else "Explorador"
+	_reenviar_meus_dados()
+
+
+## Nome/arma mudaram na sala de espera: todos precisam ver.
+func _reenviar_meus_dados() -> void:
+	if not em_rede() or ativo:
 		return
 	if anfitriao():
-		jogadores[1]["arma"] = base
+		if jogadores.has(1):
+			jogadores[1]["nome"] = nome_local
+			jogadores[1]["arma"] = arma_local
 		_lista.rpc(jogadores)
 		lista_mudou.emit()
 	else:
-		_registrar.rpc_id(1, nome_local, base)
+		_registrar.rpc_id(1, nome_local, arma_local)
 
 
 # --- Conexão ---------------------------------------------------------------------

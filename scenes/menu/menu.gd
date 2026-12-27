@@ -263,9 +263,10 @@ func _criar_ui() -> void:
 	_botoes = VBoxContainer.new()
 	_botoes.add_theme_constant_override("separation", 0)
 	coluna.add_child(_botoes)
-	_botao("Nova expedição", _escolher_arma.bind(0))
+	_botao("Nova expedição", _nova_normal)
 	_botao("Expedição com seed", _abrir_seed)
 	_botao("Co-op em rede (LAN)", _abrir_coop)
+	_botao(_texto_desafio(), _desafio_do_dia)
 	_botao("Bestiário", _ir.bind("res://scenes/vitrine/bestiario.tscn"))
 	_botao("Arsenal", _ir.bind("res://scenes/vitrine/arsenal.tscn"))
 	_botao("Vitrine", _ir.bind("res://scenes/vitrine/vitrine.tscn"))
@@ -399,6 +400,24 @@ func _escolher_arma(semente: int) -> void:
 	(_painel_arma.get_child(0).get_child(2) as Button).grab_focus()
 
 
+## Desafio do dia: a mesma seed para todo mundo hoje; o placar fica aqui.
+func _texto_desafio() -> String:
+	var placar := Ideias.placar_do_dia()
+	if placar.is_empty():
+		return "Desafio do dia"
+	return "Desafio do dia  ·  recorde: andar %d" % int(placar[0]["andar"])
+
+
+func _nova_normal() -> void:
+	Ideias.desafio = ""
+	_escolher_arma(0)
+
+
+func _desafio_do_dia() -> void:
+	Ideias.desafio = Ideias.data_hoje()
+	_escolher_arma(Ideias.semente_do_dia())
+
+
 func _nova_com_arma(base: String) -> void:
 	Itens.base_inicial = base
 	_nova_expedicao(_seed_pendente)
@@ -416,6 +435,7 @@ func _abrir_coop() -> void:
 
 
 func _abrir_seed() -> void:
+	Ideias.desafio = ""
 	_controles.visible = false
 	_painel_seed.visible = true
 	_campo_seed.text = ""

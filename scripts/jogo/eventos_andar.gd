@@ -18,6 +18,14 @@ const EVENTOS := {
 		"pesos": {"gelo": 2, "cristal": 2, "ossuario": 1, "floresta": 1, "brasa": 1, "maquinas": 1, "abismo": 1}},
 	"almas": {"nome": "Maré de almas", "modo": 6, "aviso": "Uma maré de almas sobe  ·  cada morte rende o dobro", "fim": "A maré de almas baixa",
 		"pesos": {"gelo": 1, "ossuario": 1, "floresta": 1, "brasa": 1, "maquinas": 1, "cristal": 1, "abismo": 2}},
+	"eclipse": {"nome": "Eclipse", "modo": 8, "aviso": "Algo cobre a luz da cratera  ·  todas as salas no breu", "fim": "A luz volta pela cratera",
+		"pesos": {"gelo": 1, "ossuario": 2, "floresta": 1, "brasa": 1, "maquinas": 1, "cristal": 1, "abismo": 2}},
+	"magnetica": {"nome": "Tempestade magnética", "modo": 9, "aviso": "O ar estala  ·  metal puxa metal, flechas fazem curva", "fim": "A tempestade magnética passa",
+		"pesos": {"maquinas": 3, "cristal": 2, "gelo": 1, "brasa": 1}},
+	"cinzas": {"nome": "Chuva de cinzas", "modo": 10, "aviso": "Cinzas caem do alto  ·  as fogueiras se apagam", "fim": "As cinzas assentam; as fogueiras reacendem",
+		"pesos": {"brasa": 3, "ossuario": 1, "maquinas": 1, "floresta": 1}},
+	"lua_sangue": {"nome": "Lua de sangue", "modo": 11, "aviso": "Uma lua vermelha sobe  ·  almas em dobro, mas os mortos levantam uma vez", "fim": "A lua de sangue se põe",
+		"pesos": {"gelo": 1, "ossuario": 2, "floresta": 1, "brasa": 1, "maquinas": 1, "cristal": 1, "abismo": 2}},
 }
 
 ## Para testes: --evento=chuva começa logo com esse evento.
@@ -96,7 +104,7 @@ func mult_visao() -> float:
 
 
 func mult_almas() -> int:
-	return 2 if atual == "almas" else 1
+	return 2 if atual in ["almas", "lua_sangue"] else 1
 
 
 func processar(delta: float) -> void:
@@ -176,11 +184,18 @@ func _iniciar_atual() -> void:
 		"brasas": _brasas.emitting = true
 		"almas": _almas.emitting = true
 		"tremor": m.tremer(0.6)
+		"eclipse": m.ideias.eclipse(true)
+		"cinzas":
+			if m._sentado:
+				m._levantar()
 
 
 func _encerrar(avisar: bool) -> void:
 	if atual != "" and avisar:
 		m._avisar_item(EVENTOS[atual]["fim"])
+	if atual == "eclipse":
+		atual = ""
+		m.ideias.eclipse(false)
 	if atual == "nevasca" or m.nevasca:
 		m.nevasca = false
 		if m._nevasca_fx:

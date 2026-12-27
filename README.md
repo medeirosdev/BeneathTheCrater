@@ -31,6 +31,9 @@ Abre o menu: **Nova expedição** gera um andar aleatório, e **Expedição com 
 | R | beber um frasco de cura |
 | 1-6 | barra de atalhos: consumíveis, armas e escudos (no inventário, o número põe o item no atalho) |
 | Rodinha do mouse | zoom da câmera |
+| G | arremessar o escudo |
+| L | ligar/desligar o farol |
+| T | co-op: pegar/largar a tocha do grupo |
 | E | interagir: pegar, abrir baú, revirar corpo, sentar na fogueira |
 | Tab / I | inventário |
 | K | árvore de passivas (gasta almas) |
@@ -137,6 +140,49 @@ Gemas são raras: caem em baús, no chão e nos relicários. Ficam na mochila at
 | Arcano | chance de crítico com dano dobrado |
 
 Uma gema igual à que já está na arma sobe o nível (até III). Uma gema de outro elemento ocupa um **engaste** livre: armas comuns têm 1, as mais raras chegam a 3.
+
+## Sistemas da cratera
+
+**Combate**
+- **Bolsa viva:** com 30 almas ou mais, a bolsa abre os olhos e morde quem chega perto. Às vezes morde você.
+- **Ricochete:** a bolsa arremessada quica nas paredes (até 2 vezes), e cada quique ativa um item de dentro.
+- **Armas com memória:** a arma conta os abates. Aos 50, ganha um nome ("... do Goblin Catador") e +1 de dano.
+- **Escudo arremessável (G):** vai e volta e interrompe quem está preparando um golpe (o broquel sempre interrompe).
+- **Contra a parede:** um bicho empurrado contra a parede, um obstáculo ou uma armadilha perde muita postura.
+- **Fraquezas:** cada espécie teme um elemento (+50% de dano). Depois de 3 abates, o HUD mostra o que ela teme.
+
+**Salas**
+- **Piso que desaba:** o gelo racha perto de você e cai. A cruz entre as portas nunca cai.
+- **Elevador sem engrenagem:** em metade dos andares com elevador, é preciso achar a engrenagem antes.
+- **Sala-espelho:** um reflexo seu sai do chão com a sua arma.
+- **Rio de lava congelada:** fogo derrete e abre passagem, gelo endurece de novo, e 3 golpes pesados também quebram.
+- **Câmara de eco:** cada passo que não é agachado acorda a sala.
+- **Mapa rasgado:** revela as salas secretas, e as paredes falsas brilham.
+
+**Luz**
+- **Combustível do farol:** o farol gasta enquanto ilumina o breu. Recarrega na fogueira, com cristais da sala ou com o Cristal de Luz.
+- **L liga e desliga o farol.** Algumas espécies fogem da luz, e outras são atraídas por ela e se perdem quando o farol apaga.
+- **Vagalumes de gelo:** um enxame te segue por um tempo e ilumina em volta.
+- **Sinalizador Grudento:** gruda na parede ou num bicho e brilha por 45 s.
+
+**Eventos novos**
+- **Eclipse:** todas as salas ficam no breu, e os olhos dos bichos brilham mais.
+- **Tempestade magnética:** as flechas fazem curva e o metal do chão corre até você.
+- **Chuva de cinzas:** apaga as fogueiras, e as salas limpas às vezes deixam bandagens.
+- **Lua de sangue:** almas em dobro, mas os bichos levantam uma vez.
+
+**Progressão**
+- **Legado dos caídos:** o corpo de um explorador seu pode se levantar com a arma que ele tinha.
+- **Ferreiro (acampamento):** reforja a raridade ou troca os atributos do equipamento, pagando em almas.
+- **Pedra do pacto (ao lado da fogueira):** aceite uma maldição em troca de uma bênção, válida até o fim do andar.
+- **Desafio do dia (menu):** a mesma seed para todos no dia, com o recorde guardado.
+- **Narrador provocador:** comenta quando você morre sempre para o mesmo bicho ou entra sempre pelo mesmo lado.
+
+**Co-op**
+- **Caído:** com alguém de pé, você cai em vez de morrer. O companheiro te carrega (E) até uma fogueira, e você volta com tudo. R desiste.
+- **Baú do grupo (acampamento):** o que um guarda, qualquer um pega.
+- **Tocha do grupo (T):** quem carrega ilumina muito e bate 30% mais fraco; os outros ficam com o farol fraco e batem 15% mais forte.
+- **Votação de porta:** a porta abre quando todos de pé entram nela; a mais votada vence. Depois de 8 s, metade dos votos basta.
 
 ## Escudos
 

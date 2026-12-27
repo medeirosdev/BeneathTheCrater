@@ -122,6 +122,46 @@ vec4 tremor(vec2 uv) {
 	return vec4(vec3(0.45, 0.38, 0.3), (borda(uv) * 0.45 + n * 0.12) * intensidade);
 }
 
+vec4 eclipse(vec2 uv) {
+	// coroa escura com um anel fino de luz nos cantos
+	float b = borda(uv);
+	float anel = smoothstep(0.02, 0.0, abs(b - 0.55)) * 0.5;
+	vec3 cor = mix(vec3(0.02, 0.01, 0.03), vec3(1.0, 0.75, 0.4), anel);
+	return vec4(cor, clamp(b * 0.85 + anel, 0.0, 0.92) * intensidade);
+}
+
+vec4 magnetica(vec2 uv) {
+	float b = borda(uv);
+	float t = floor(TIME * 9.0);
+	vec2 q = uv * proporcao * 3.0;
+	float raio = 0.0;
+	for (int i = 0; i < 3; i++) {
+		float fi = float(i);
+		float y = hash(vec2(t, fi)) * proporcao.x * 3.0;
+		float linha = abs(q.x - y - (fbm(vec2(q.y * 3.0, t + fi)) - 0.5) * 1.2);
+		raio += smoothstep(0.035, 0.0, linha) * step(0.5, hash(vec2(t, fi + 7.0)));
+	}
+	vec3 cor = mix(vec3(0.35, 0.3, 1.0), vec3(0.85, 0.9, 1.0), raio);
+	return vec4(cor, clamp(b * 0.35 + raio * b, 0.0, 0.85) * intensidade);
+}
+
+vec4 cinzas(vec2 uv) {
+	float b = borda(uv);
+	vec2 q = uv * proporcao * 12.0 + vec2(sin(TIME * 0.3) * 0.8, -TIME * 0.7);
+	vec2 id = floor(q);
+	vec2 f = fract(q) - 0.5;
+	float floco = smoothstep(0.07, 0.0, length(f + (vec2(hash(id), hash(id + 1.3)) - 0.5) * 0.7)) * step(0.8, hash(id + 2.0));
+	vec3 cor = mix(vec3(0.3, 0.28, 0.27), vec3(0.75, 0.72, 0.7), floco);
+	return vec4(cor, clamp(b * 0.55 + floco * 0.8, 0.0, 0.85) * intensidade);
+}
+
+vec4 lua_sangue(vec2 uv) {
+	float b = borda(uv);
+	float pulsa = 0.85 + 0.15 * sin(TIME * 1.7);
+	float n = fbm(uv * proporcao * 2.0 + vec2(TIME * 0.03, 0.0));
+	return vec4(vec3(0.55, 0.02, 0.04), clamp(b * 0.6 * pulsa + n * 0.1, 0.0, 0.8) * intensidade);
+}
+
 void fragment() {
 	vec2 uv = UV;
 	vec4 c = vec4(0.0);
@@ -132,6 +172,10 @@ void fragment() {
 	else if (modo == 5) c = aurora(uv);
 	else if (modo == 6) c = almas(uv);
 	else if (modo == 7) c = tremor(uv);
+	else if (modo == 8) c = eclipse(uv);
+	else if (modo == 9) c = magnetica(uv);
+	else if (modo == 10) c = cinzas(uv);
+	else if (modo == 11) c = lua_sangue(uv);
 	// só nos cantinhos: o meio da tela fica sempre limpo para jogar
 	float d = length((uv - 0.5) * 2.0);
 	c.a *= smoothstep(0.8, 1.38, d);

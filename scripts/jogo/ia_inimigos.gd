@@ -334,7 +334,10 @@ func processar(delta: float) -> void:
 			if m.sala.pode_andar(nova, 0.4, rig.locomocao == RigVoxel.Locomocao.FLUTUANTE):
 				rig.position = nova
 				kb = kb.move_toward(Vector3.ZERO, FREIO_KB * delta)
+				if m.armadilhas.perigosa_perto(rig.position, 0.7) != Vector3.INF:
+					m.ideias.contra_parede(e, kb)
 			else:
+				m.ideias.contra_parede(e, kb)
 				kb = Vector3.ZERO
 			if kb.length() < 0.05:
 				e.erase("kb")
@@ -366,6 +369,8 @@ func processar(delta: float) -> void:
 				continue
 			if e["fase"] != "":
 				_fase(e, delta * fator)
+			continue
+		if e["fase"] == "" and m.ideias.luz_ia(e, delta):
 			continue
 		if e["fase"] != "":
 			_fase(e, delta * fator)
@@ -1354,6 +1359,9 @@ func _projeteis(delta: float) -> void:
 			var para: Vector3 = _pos_alvo() + Vector3(0, 0.8, 0) - no.global_position
 			para.y = 0.0
 			vel = vel.slerp(para.normalized() * vel.length(), minf(1.0, delta * 2.2))
+			p["vel"] = vel
+		if not p["refletido"]:
+			vel = m.ideias.curvar(vel, no.global_position, false, delta)
 			p["vel"] = vel
 		var pos := no.global_position + vel * delta
 		no.global_position = pos

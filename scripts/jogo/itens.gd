@@ -99,6 +99,8 @@ const BASES := {
 	"po_eco": {"nome": "Pó de Eco", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 24, "uso": "buff", "stats": {}, "texto": "Uma nuvem: os inimigos perdem você de vista."},
 	"sinalizador": {"nome": "Sinalizador", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 16, "uso": "buff", "stats": {}, "texto": "Ilumina a sala inteira por 60 s (escuro e nevasca)."},
 	"bandagem": {"nome": "Bandagem", "g": "f", "cat": "consumivel", "cargas": 2, "preco": 20, "uso": "buff", "stats": {}, "texto": "Cura 3 de vida aos poucos, sem gastar frasco."},
+	"sinal_grudento": {"nome": "Sinalizador Grudento", "g": "m", "cat": "consumivel", "cargas": 2, "preco": 18, "uso": "arremesso", "stats": {}, "texto": "Arremesse: gruda na parede ou num bicho e brilha por 45 s."},
+	"cristal_luz": {"nome": "Cristal de Luz", "g": "m", "cat": "consumivel", "cargas": 1, "preco": 15, "uso": "buff", "stats": {}, "texto": "Quebre no capacete: enche o combustível do farol."},
 	"isca": {"nome": "Isca de Carne", "g": "f", "cat": "consumivel", "cargas": 1, "preco": 14, "uso": "arremesso", "stats": {}, "texto": "Arremesse: os bichos correm até ela por 6 s."},
 }
 
@@ -241,6 +243,33 @@ static func gerar(rng: RandomNumberGenerator, andar := 1, bonus := 0, so_base :=
 			# 3º afixo: reforça um stat aleatório (fica no nome como "+")
 			sufixos.append("+")
 	return _montar(base, material, raridade, prefixos, sufixos, rng.randi())
+
+
+## Ferreiro: refaz o item com a raridade dada (mesma base e material). Os
+## afixos são sorteados de novo; gemas, abates e título continuam.
+static func refazer(item: Dictionary, rng: RandomNumberGenerator, raridade: int) -> Dictionary:
+	var cat := categoria(item)
+	if cat in ["consumivel", "gema"] or item.get("unico", false):
+		return {}
+	raridade = clampi(raridade, 0, RARIDADES.size() - 1)
+	var prefixos: Array = []
+	var sufixos: Array = []
+	var n_afixos: int = 0 if cat == "essencia" else RARIDADES[raridade]["afixos"]
+	for i in n_afixos:
+		if i % 2 == 0 and prefixos.is_empty():
+			prefixos.append(PREFIXOS.keys()[rng.randi() % PREFIXOS.size()])
+		elif sufixos.is_empty():
+			sufixos.append(SUFIXOS.keys()[rng.randi() % SUFIXOS.size()])
+		else:
+			sufixos.append("+")
+	var novo := _montar(item["base"], item["material"], raridade, prefixos, sufixos, rng.randi())
+	for k in ["gemas", "abates", "abates_tipo", "titulo"]:
+		if item.has(k):
+			novo[k] = item[k].duplicate(true) if item[k] is Array or item[k] is Dictionary else item[k]
+	if item.has("titulo"):
+		novo["nome"] = "%s %s" % [novo["nome"], item["titulo"]]
+		novo["stats"]["dano"] = novo["stats"].get("dano", 0.0) + 1.0
+	return novo
 
 
 ## Uma gema de um elemento e nível (I a III).
@@ -475,6 +504,8 @@ static func linhas(item: Dictionary) -> Array[String]:
 		else:
 			txt = ("%+d %s" if is_equal_approx(v, roundf(v)) else "%+.1f %s") % [v, STATS_NOMES[k]]
 		lista.append(txt)
+	if categoria(item) == "arma" and int(item.get("abates", 0)) > 0:
+		lista.append("%d abates%s" % [int(item["abates"]), "" if item.has("titulo") else "  ·  aos 50 ela ganha um nome"])
 	if categoria(item) == "arma":
 		var gemas: Array = item.get("gemas", [])
 		for g: Dictionary in gemas:

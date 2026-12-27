@@ -362,6 +362,14 @@ static func _consumivel(v: VoxelBuilder, base: String) -> void:
 			v.caixa(Vector3i(-1, 0, -1), Vector3i(0, 10, 0), Color("#c43a2a"))
 			v.caixa(Vector3i(-1, 4, -1), Vector3i(0, 4, 0), Color("#e8e0c8"))
 			v.caixa(Vector3i(-1, 11, -1), Vector3i(0, 12, 0), Color("#ffe08a"), 4.0, 0.1)
+		"sinal_grudento":
+			v.caixa(Vector3i(-1, 0, -1), Vector3i(0, 8, 0), Color("#2f8a3a"))
+			v.caixa(Vector3i(-2, 0, -2), Vector3i(1, 1, 1), Color("#7ad05a"), 1.0, 0.6)
+			v.caixa(Vector3i(-1, 9, -1), Vector3i(0, 10, 0), Color("#b8ff7a"), 4.0, 0.1)
+		"cristal_luz":
+			for y in range(0, 12):
+				var r := 3 - absi(y - 5) / 2
+				v.caixa(Vector3i(-r, y, -r), Vector3i(r - 1, y, r - 1), Color("#bfe8ff"), 2.8, 0.05)
 		"bandagem":
 			v.elipsoide(Vector3(-0.5, 3.0, -0.5), Vector3(4.0, 3.0, 4.0), Color("#e8e0d0"), 0.0, 0.9)
 			v.caixa(Vector3i(-4, 2, -1), Vector3i(3, 3, 0), Color("#c43a2a"))

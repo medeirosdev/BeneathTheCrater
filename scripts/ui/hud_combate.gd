@@ -331,6 +331,9 @@ func _barras_inimigo(e: Dictionary, p: Vector2) -> void:
 		_texto_centro("★ " + String(e["titulo"]), p + Vector2(0, -8), 15, ca.lerp(Color.WHITE, 0.3))
 	if e.get("furia", false):
 		_texto_centro("FÚRIA", p + Vector2(0, 30), 12, Color(1, 0.35, 0.2, 0.6 + 0.4 * sin(_t * 9.0)))
+	var teme: String = m.ideias.fraqueza_revelada(e["nome"])
+	if teme != "":
+		_texto_centro("teme " + teme, p + Vector2(0, 20), 12, m.ideias.cor_fraqueza(e["nome"]))
 	var hp := float(e["hp"]) / maxf(1.0, e["hp_max"])
 	var r := Rect2(p + Vector2(-largura * 0.5, 0), Vector2(largura, 6))
 	draw_rect(r.grow(2), COR_FUNDO)

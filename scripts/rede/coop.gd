@@ -33,6 +33,15 @@ var _proximo_rid := 1
 var _fantasma: RigVoxel
 var _pedido_cd := 0.0
 var _ola_t := 0.0
+## Tocha do grupo: id de quem carrega (-1 = ninguém).
+var tocha_id := -1
+## Baú do grupo (cópia em todos; quem manda é o anfitrião).
+var bau: Array = []
+## Votos de porta (anfitrião): id -> {"destino", "porta", "t"}
+var votos: Dictionary = {}
+var _luzes_voto: Array = []
+## Aparos recentes por inimigo (anfitrião): nid -> {id: tempo}
+var _aparos: Dictionary = {}
 
 
 func _init(mundo: Node) -> void:
@@ -89,6 +98,8 @@ func processar(delta: float) -> void:
 		_enviar_estado()
 	_mover_avatares(delta)
 	if host():
+		if not votos.is_empty():
+			_votos_vencidos()
 		_registrar_inimigos()
 		_t_inimigos -= delta
 		if _t_inimigos <= 0.0:
@@ -217,7 +228,10 @@ func _mover_avatares(delta: float) -> void:
 		var rig: RigVoxel = a["rig"]
 		var aqui: bool = a["sala"] == minha and not m._transicao
 		rig.visible = aqui
-		(a["farol"] as SpotLight3D).visible = aqui and m.sala and m.sala.escuro
+		var farol_a: SpotLight3D = a["farol"]
+		farol_a.visible = aqui and m.sala and m.sala.escuro and not a["morto"]
+		farol_a.spot_range = 15.0 if tocha_id == id else (5.0 if tocha_id != -1 else 9.0)
+		farol_a.light_energy = 7.5 if tocha_id == id else (2.8 if tocha_id != -1 else 5.0)
 		if not aqui:
 			continue
 		var alvo: Vector3 = a["pos"]
@@ -325,6 +339,293 @@ func _aparou(nid: int, dano: int) -> void:
 	var e := _inimigo(nid)
 	if not e.is_empty():
 		m.ia.foi_aparado(e, dano)
+		registrar_aparo(e, multiplayer.get_remote_sender_id())
+
+
+# --- Golpe em dupla: dois aparos no mesmo bicho quase juntos ------------------------
+
+func registrar_aparo(e: Dictionary, id: int) -> void:
+	if not host() or not e.has("nid"):
+		return
+	var nid: int = e["nid"]
+	var agora: float = m._tempo
+	var lista: Dictionary = _aparos.get(nid, {})
+	lista[id] = agora
+	_aparos[nid] = lista
+	var outros := 0
+	for quem in lista:
+		if quem != id and agora - float(lista[quem]) < 0.9:
+			outros += 1
+	if outros == 0:
+		return
+	_aparos.erase(nid)
+	var rig: RigVoxel = e["rig"]
+	var dano := maxi(6, roundi(float(e["hp_max"]) * 0.35))
+	m.ia.ganhar_postura(e, 999.0)
+	m.aplicar_ferida(e, Vector3.FORWARD, dano, true, 3.0, true, {}, 0)
+	_dupla(rig.position)
+	_enviar(&"_dupla", [rig.position])
+
+
+@rpc("authority", "reliable")
+func _dupla(pos: Vector3) -> void:
+	m.flutuante(pos + Vector3(0, 2.8, 0), "GOLPE EM DUPLA!", Color("#ffd27a"))
+	m._explosao(pos + Vector3(0, 1.0, 0), ["fogo", "gelo"], 1.8)
+	m.tremer(0.8)
+	Som.tocar("postura_quebrada", pos, 0.0, 0.8)
+
+
+# --- Rio de lava -------------------------------------------------------------------
+
+func enviar_lava(k: String, estado: String) -> void:
+	_enviar(&"_lava", [_sala_id(), k, estado])
+
+
+@rpc("any_peer", "reliable")
+func _lava(sala_id: int, k: String, estado: String) -> void:
+	if sala_id == _sala_id():
+		m.ideias.lava_remota(k, estado)
+
+
+# --- Caído: carregar até a fogueira ------------------------------------------------------
+
+func carregar(id: int, sim: bool) -> void:
+	if avatares.has(id):
+		_carregar.rpc_id(id, sim)
+
+
+@rpc("any_peer", "reliable")
+func _carregar(sim: bool) -> void:
+	if sim:
+		m.ideias.ser_carregado(multiplayer.get_remote_sender_id())
+	else:
+		m.ideias.ser_largado()
+
+
+func reviver(id: int) -> void:
+	if avatares.has(id):
+		_reviver.rpc_id(id)
+
+
+@rpc("any_peer", "reliable")
+func _reviver() -> void:
+	m.ideias.ser_revivido()
+
+
+# --- Baú do grupo -----------------------------------------------------------------------
+
+func bau_por(it: Dictionary) -> void:
+	if host():
+		_bau_add(it)
+	else:
+		_bau_por_req.rpc_id(1, it)
+
+
+@rpc("any_peer", "reliable")
+func _bau_por_req(it: Dictionary) -> void:
+	if host():
+		_bau_add(it)
+
+
+func _bau_add(it: Dictionary) -> void:
+	bau.append(it)
+	_enviar(&"_bau_sync", [bau])
+	m.ideias.bau_mudou()
+
+
+func bau_tirar(i: int, nome: String) -> void:
+	if host():
+		var it := _bau_remover(i, nome)
+		if not it.is_empty():
+			m.ideias.receber_item(it)
+	else:
+		_bau_tirar_req.rpc_id(1, i, nome)
+
+
+@rpc("any_peer", "reliable")
+func _bau_tirar_req(i: int, nome: String) -> void:
+	if not host():
+		return
+	var it := _bau_remover(i, nome)
+	if not it.is_empty():
+		_bau_entregar.rpc_id(multiplayer.get_remote_sender_id(), it)
+
+
+func _bau_remover(i: int, nome: String) -> Dictionary:
+	if i < 0 or i >= bau.size() or bau[i].get("nome", "") != nome:
+		return {}
+	var it: Dictionary = bau[i]
+	bau.remove_at(i)
+	_enviar(&"_bau_sync", [bau])
+	m.ideias.bau_mudou()
+	return it
+
+
+@rpc("authority", "reliable")
+func _bau_entregar(it: Dictionary) -> void:
+	m.ideias.receber_item(it)
+
+
+@rpc("authority", "reliable")
+func _bau_sync(lista: Array) -> void:
+	bau = lista
+	m.ideias.bau_mudou()
+
+
+# --- Tocha do grupo ----------------------------------------------------------------------
+
+func alternar_tocha() -> void:
+	var eu := meu_id()
+	if tocha_id != -1 and tocha_id != eu:
+		m._avisar_item("%s está com a tocha" % Rede.jogadores.get(tocha_id, {}).get("nome", "Alguém"))
+		return
+	var novo := -1 if tocha_id == eu else eu
+	if host():
+		_definir_tocha(novo)
+	else:
+		_pedir_tocha.rpc_id(1, novo)
+
+
+@rpc("any_peer", "reliable")
+func _pedir_tocha(novo: int) -> void:
+	var quem := multiplayer.get_remote_sender_id()
+	if novo != -1 and novo != quem:
+		return
+	if tocha_id != -1 and tocha_id != quem:
+		return
+	_definir_tocha(novo)
+
+
+func _definir_tocha(novo: int) -> void:
+	_tocha(novo)
+	_enviar(&"_tocha", [novo])
+
+
+@rpc("authority", "call_remote", "reliable")
+func _tocha(novo: int) -> void:
+	tocha_id = novo
+	for id in avatares:
+		var a: Dictionary = avatares[id]
+		if a.has("tocha_luz") and is_instance_valid(a["tocha_luz"]):
+			(a["tocha_luz"] as Node).queue_free()
+			a.erase("tocha_luz")
+		if id == novo:
+			var l := OmniLight3D.new()
+			l.light_color = Color("#ffb060")
+			l.light_energy = 2.4
+			l.omni_range = 6.5
+			l.position = Vector3(0.3, 2.0, 0.2)
+			(a["rig"] as Node3D).add_child(l)
+			a["tocha_luz"] = l
+	var nome: String = Rede.jogadores.get(novo, {}).get("nome", "")
+	if novo == -1:
+		m._avisar_item("A tocha do grupo foi largada")
+	elif novo == meu_id():
+		m._avisar_item("Você carrega a tocha: luz grande, golpes mais fracos (-30%)")
+	else:
+		m._avisar_item("%s carrega a tocha: seu farol fraco, seus golpes mais fortes (+15%%)" % nome)
+	m.ideias.tocha_mudou(novo == meu_id())
+
+
+# --- Votação de porta ------------------------------------------------------------------------
+
+## Alguém entrou numa porta. Quando todos que estão de pé votarem, a mais votada abre.
+func votar(id: int, destino: int, porta: String) -> void:
+	if not host():
+		return
+	if votos.has(id) and votos[id]["destino"] == destino:
+		votos[id]["visto"] = m._tempo
+	else:
+		votos[id] = {"destino": destino, "porta": porta, "t": m._tempo, "visto": m._tempo}
+	_contar_votos()
+
+
+## Alguém parado demais: depois de 8 s, metade dos votos basta.
+func _votos_vencidos() -> void:
+	var mais_velho := 0.0
+	for id in votos:
+		mais_velho = maxf(mais_velho, m._tempo - float(votos[id]["t"]))
+	if mais_velho < 8.0:
+		return
+	var de_pe := 0
+	for a in alvos():
+		if not a["morto"]:
+			de_pe += 1
+	if votos.size() * 2 >= de_pe:
+		_contar_votos(true)
+
+
+func _contar_votos(forcar := false) -> void:
+	var de_pe := 0
+	for a in alvos():
+		if not a["morto"]:
+			de_pe += 1
+	for id in votos.keys():
+		# voto some se a pessoa saiu da porta faz tempo
+		if m._tempo - float(votos[id].get("visto", votos[id]["t"])) > 6.0:
+			votos.erase(id)
+	var contagem: Dictionary = {}
+	for id in votos:
+		var d: int = votos[id]["destino"]
+		contagem[d] = int(contagem.get(d, 0)) + 1
+	_mostrar_votos(contagem)
+	_enviar(&"_votos", [contagem, de_pe])
+	if votos.size() < maxi(1, de_pe) and not forcar:
+		var falta := maxi(1, de_pe) - votos.size()
+		m._avisar_item("Esperando o grupo na porta  ·  falta%s %d" % ["m" if falta > 1 else "", falta])
+		return
+	var melhor := -1
+	var mais := -1
+	for d in contagem:
+		if int(contagem[d]) > mais:
+			mais = int(contagem[d])
+			melhor = d
+	var porta := ""
+	for id in votos:
+		if votos[id]["destino"] == melhor:
+			porta = votos[id]["porta"]
+	votos.clear()
+	_mostrar_votos({})
+	_enviar(&"_votos", [{}, de_pe])
+	m.ir_para_sala(melhor, porta)
+
+
+@rpc("authority", "reliable")
+func _votos(contagem: Dictionary, de_pe: int) -> void:
+	_mostrar_votos(contagem)
+	var total := 0
+	for d in contagem:
+		total += int(contagem[d])
+	if total > 0 and total < de_pe:
+		m._avisar_item("Votos na porta: %d de %d" % [total, de_pe])
+
+
+## Brasas na porta mais votada (sinal no mundo, sem texto).
+func _mostrar_votos(contagem: Dictionary) -> void:
+	for l in _luzes_voto:
+		if is_instance_valid(l):
+			(l as Node).queue_free()
+	_luzes_voto.clear()
+	if m.sala == null:
+		return
+	for dir: String in Sala.DIRS:
+		if not m.sala.tem_porta(dir):
+			continue
+		var destino: int = m.sala.def["portas"][dir]
+		var n := int(contagem.get(destino, 0))
+		if n == 0:
+			continue
+		var luz := OmniLight3D.new()
+		luz.light_color = Color("#ffb347")
+		luz.light_energy = 1.5 + 1.5 * n
+		luz.omni_range = 3.5
+		luz.position = m.sala.pos_porta(dir) + Vector3(0, 1.4, 0)
+		m.sala.add_child(luz)
+		var fx: CPUParticles3D = m._fx("fogo", "aura", 0.6 + 0.4 * n)
+		fx.position = m.sala.pos_porta(dir) + Vector3(0, 0.5, 0)
+		m.sala.add_child(fx)
+		_luzes_voto.append(luz)
+		_luzes_voto.append(fx)
 
 
 func curar(id: int, qtd: int) -> void:
@@ -363,6 +664,8 @@ func _novo_pronto(id: int) -> void:
 
 func _enviar_sala_para(id: int) -> void:
 	_ir_sala.rpc_id(id, _sala_id(), "", m._numero)
+	_tocha.rpc_id(id, tocha_id)
+	_bau_sync.rpc_id(id, bau)
 	for e in m.sala.inimigos:
 		if e.has("nid"):
 			_spawn.rpc_id(id, _sala_id(), _dados_spawn(e))
@@ -474,7 +777,11 @@ func _invocar_pedido(nome: String, pos: Vector3, extra: Dictionary) -> void:
 func _pedir_sala(destino: int, porta: String) -> void:
 	if m._transicao:
 		return
-	m.ir_para_sala(destino, porta)
+	if porta == "":
+		# elevador: vai direto
+		m.ir_para_sala(destino, porta)
+	else:
+		votar(multiplayer.get_remote_sender_id(), destino, porta)
 
 
 @rpc("any_peer", "reliable")
@@ -568,6 +875,8 @@ func _evento(nome: String) -> void:
 
 ## Cliente: a sala acabou de ser montada; os inimigos de verdade vêm do anfitrião.
 func sala_montada() -> void:
+	votos.clear()
+	_luzes_voto.clear()
 	if host():
 		return
 	for e in m.sala.inimigos:

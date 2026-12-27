@@ -118,6 +118,8 @@ var moedas := 0
 var bolsa := Bolsa.new()
 var ia: IAInimigos
 var armadilhas: Armadilhas
+var ideias: Ideias
+var _voto_cd := 0.0
 var _hud_ajuda: Label
 var _ajuda_t := 25.0
 var _env: Environment
@@ -383,6 +385,9 @@ func _ready() -> void:
 	_camera.fov = 35.0
 	_camera.far = 120.0
 	add_child(_camera)
+	ideias = Ideias.new()
+	ideias.m = self
+	add_child(ideias)
 	if Rede.ativo and Rede.em_rede():
 		coop = Coop.new(self)
 		add_child(coop)
@@ -460,6 +465,8 @@ func _criar_marcador() -> void:
 
 func _novo_andar() -> void:
 	andar = GeradorAndar.gerar(_seed, _numero)
+	ideias.preparar_andar(andar, _seed, _numero)
+	ideias.registrar_desafio(_numero, explorador_n)
 	PreAquecer.iniciar(andar)
 	_tempo_andar = 0.0
 	_efeitos_aquecidos = false
@@ -469,7 +476,7 @@ func _novo_andar() -> void:
 	if not _captura.is_empty():
 		for s in andar["salas"]:
 			print("sala %d: %s %dx%d portas=%s inimigos=%s extras=%s" % [s["id"], s["tipo"], s["largura"], s["profundidade"], s["portas"], s["inimigos"],
-				{"secretas": s.get("secretas", {}), "evento": s.get("evento", ""), "escuro": s.get("escuro", false), "gelo": s.get("gelo_fino", 0), "elevador": s.get("elevador", false)}])
+				{"secretas": s.get("secretas", {}), "evento": s.get("evento", ""), "escuro": s.get("escuro", false), "gelo": s.get("gelo_fino", 0), "elevador": s.get("elevador", false), "ideia": s.get("ideia", "")}])
 	var inicio: int = _sala_inicial if _sala_inicial >= 0 else andar["inicio"]
 	if _caindo:
 		_caindo = false
@@ -557,6 +564,7 @@ func _entrar_sala(id: int, porta: String) -> void:
 		_patrulha_na_sala()
 	if sala.escuro:
 		_dica("escuro", "Breu total: só o farol do capacete ilumina para onde você olha. Olhos acesos no escuro = algo te viu.")
+	ideias.ao_entrar_sala()
 	if not sala.inimigos.is_empty():
 		_dica("furtivo", "Inimigos ainda não te viram: [C] agacha. Chegue pelas costas e golpeie para um golpe fatal.")
 
@@ -872,8 +880,8 @@ func _criar_olhos(e: Dictionary) -> Node3D:
 		raiz.add_child(olho)
 	var luz := OmniLight3D.new()
 	luz.light_color = Color(cor.r, cor.g, cor.b).clamp() if false else Color(minf(cor.r, 1.0), minf(cor.g, 1.0), minf(cor.b, 1.0))
-	luz.light_energy = 0.7
-	luz.omni_range = 1.3
+	luz.light_energy = 0.7 * ideias.mult_olhos()
+	luz.omni_range = 1.3 * sqrt(ideias.mult_olhos())
 	luz.position = Vector3(cx, y, z + 0.15)
 	raiz.add_child(luz)
 	alvo.add_child(raiz)
@@ -885,7 +893,7 @@ func _criar_olhos(e: Dictionary) -> Node3D:
 
 ## Visível no escuro? (o HUD só marca inimigos dentro da luz)
 func inimigo_visivel(e: Dictionary) -> bool:
-	if not sala.escuro or _buffs.has("sinal"):
+	if not sala.escuro or _buffs.has("sinal") or e.get("_sinal", false):
 		return true
 	var pos: Vector3 = (e["rig"] as RigVoxel).position
 	var d := _dist_chao(pos)
@@ -1185,8 +1193,15 @@ func _ao_narrar_sala(id: int) -> void:
 
 func _atravessar(dir: String) -> void:
 	var destino: int = sala.def["portas"][dir]
+	ideias.ao_atravessar(dir)
 	if coop and coop.cliente():
 		coop.pedir_sala(destino, GeradorAndar.OPOSTA[dir])
+		return
+	if coop and coop.host():
+		# o grupo vota: a porta só abre quando todos de pé escolherem
+		if _voto_cd <= 0.0:
+			_voto_cd = 1.0
+			coop.votar(coop.meu_id(), destino, GeradorAndar.OPOSTA[dir])
 		return
 	ir_para_sala(destino, GeradorAndar.OPOSTA[dir], dir)
 
@@ -1248,6 +1263,7 @@ func _processar(delta: float) -> void:
 	_tempo_na_sala += delta
 	_tempo_andar += delta
 	_invulneravel -= delta
+	_voto_cd -= delta
 	_acao_t -= delta
 	_recarga_rolar -= delta
 	_buffer_t -= delta
@@ -1263,7 +1279,7 @@ func _processar(delta: float) -> void:
 	_processar_buffs(delta)
 	_processar_folego(delta)
 	_processar_fogueira(delta)
-	var livre := not _transicao and not _morto and not _inv_aberto and not _loja_aberta and not (coop and _ui_cheia())
+	var livre := not _transicao and not _morto and not _inv_aberto and not _loja_aberta and not (coop and _ui_cheia()) and not ideias.modal_aberto()
 	if livre:
 		_segurar_clique(delta)
 		_mover_jogador(delta)
@@ -1281,6 +1297,7 @@ func _processar(delta: float) -> void:
 		_atualizar_tiros(delta)
 	if coop:
 		coop.processar(delta)
+	ideias.processar(delta)
 	if _tempo_na_sala > 0.8:
 		if coop == null or coop.host():
 			ia.processar(delta)
@@ -1371,6 +1388,8 @@ func _processar(delta: float) -> void:
 					_alternar_inventario()
 			"corrompido":
 				pass
+			"testar_ideias":
+				_testar_ideias()
 			"totem":
 				# um totem de fogo do lado do explorador, cuspindo para perto dele
 				var pt := jogador.position + Vector3(-2.2, 0, -0.6)
@@ -1622,7 +1641,7 @@ func _mult_dano() -> float:
 		m += _passiva("furia_baixa")
 	if _buffs.has("amolar"):
 		m *= 1.5
-	return maxf(0.2, m)
+	return maxf(0.2, m * ideias.mult_dano())
 
 
 func _atualizar_almas() -> void:
@@ -1638,6 +1657,7 @@ func _atualizar_almas() -> void:
 func _soltar_almas(origem: Vector3, qtd: int) -> void:
 	if eventos:
 		qtd *= eventos.mult_almas()
+	qtd = roundi(qtd * ideias.mult_almas())
 	var n := clampi(qtd, 1, 8)
 	for i in n:
 		var fag := MeshInstance3D.new()
@@ -1716,7 +1736,7 @@ func _mover_jogador(delta: float) -> void:
 			_vel = _rolar_dir * VELOCIDADE * (0.8 if dir.length() > 0.1 else 0.2)
 		_checar_portas()
 		return
-	var vel_max := VELOCIDADE * (1.0 + bolsa.stat("velocidade")) * (0.85 if _duas_maos() else 1.0)
+	var vel_max := VELOCIDADE * (1.0 + bolsa.stat("velocidade")) * (0.85 if _duas_maos() else 1.0) * ideias.mult_velocidade()
 	if agachado:
 		vel_max = VEL_AGACHADO
 	if _guardando and _pode_guardar():
@@ -1794,6 +1814,7 @@ func _passos(_delta: float) -> void:
 	var tom := (0.97 if _pe_esquerdo else 1.03) * (0.92 if bolsa.capacidade() > 6 else 1.0)
 	var pe := jogador.position + jogador.global_basis.x * (0.12 if _pe_esquerdo else -0.12)
 	Som.tocar("passo_" + chao if Som.existe("passo_" + chao) else "passo", pe, vol, tom, 0.07)
+	ideias.passo(pe)
 	if chao == "agua" and randf() < 0.7:
 		var fx := _fx("agua", "explosao", 0.35)
 		fx.position = Vector3(pe.x, 0.3, pe.z)
@@ -2174,7 +2195,7 @@ func _escudo() -> Dictionary:
 
 ## O escudo só vale com uma mão livre: nada de arco, besta ou arma de duas mãos.
 func _escudo_ativo() -> bool:
-	if _escudo().is_empty():
+	if _escudo().is_empty() or ideias.escudo_fora:
 		return false
 	if _usando_arma():
 		return not _duas_maos() and _arma().get("base", "") not in ["arco", "besta"]
@@ -2460,6 +2481,7 @@ func _atualizar_tiros(delta: float) -> void:
 			_tiros.erase(t)
 			continue
 		t["vida"] -= delta
+		t["vel"] = ideias.curvar(t["vel"], no.global_position, true, delta)
 		var vel: Vector3 = t["vel"]
 		var pos := no.global_position + vel * delta
 		no.global_position = pos
@@ -2725,6 +2747,8 @@ func receber_golpe(g: Dictionary) -> String:
 			_hitstop(0.09)
 			_tremor = maxf(_tremor, 0.35)
 			_dica("aparar_ok", "Aparou! Cada golpe aparado enche a postura do inimigo. Encha tudo e golpeie: golpe fatal.")
+			if coop and coop.host() and g.get("dono") is Dictionary:
+				coop.registrar_aparo(g["dono"], coop.meu_id())
 			return "aparado"
 		postura += g["dano"] * 12.0 * (1.0 + _passiva("bloqueio_custo")) * (1.0 - bloqueio)
 		_t_postura = 0.0
@@ -2828,7 +2852,7 @@ func _sofrer_dano(g: Dictionary, dir: Vector3) -> void:
 	_levantar()
 	var defesa := bolsa.stat("defesa")
 	var dano := maxi(1, roundi(g["dano"] * (1.0 - minf(0.5, 0.06 * defesa)) * (1.25 if _maldito else 1.0) * (0.5 if _buffs.has("ferro") else 1.0)
-		* (1.5 if _tempo < _marcado_ate else 1.0)))
+		* (1.5 if _tempo < _marcado_ate else 1.0) * ideias.mult_recebido()))
 	vida = maxi(0, vida - dano)
 	_aplicar_efeitos(g)
 	postura = minf(99.0, postura + dano * 4.0)
@@ -3020,6 +3044,10 @@ func _faiscas(ponto: Vector3, forca: float, cor := Color(1.0, 0.8, 0.4)) -> void
 ## no meio, o gole se perde.
 func _beber() -> void:
 	if _morto or _transicao or _altura > 0.0 or _bebendo:
+		return
+	if ideias.sem_frascos():
+		Som.tocar("frasco_vazio", null, -4.0)
+		_avisar_item("O pacto secou os frascos neste andar")
 		return
 	if frascos <= 0:
 		Som.tocar("frasco_vazio", null, -4.0)
@@ -3252,6 +3280,7 @@ func _efeito_lancado(base: String, pos: Vector3) -> void:
 			tremer(0.5)
 			Som.tocar("el_" + el, pos, 0.0, 0.9)
 			Som.tocar("impacto_pesado", pos, -4.0, 1.2)
+			ideias.impacto(pos, 2.2, [el], false)
 			var dano := maxi(1, roundi(_dano_base() * (0.5 if gelo else 0.8) * _mult_dano()))
 			for e in sala.inimigos.duplicate():
 				var para: Vector3 = (e["rig"] as RigVoxel).position - pos
@@ -3267,6 +3296,8 @@ func _efeito_lancado(base: String, pos: Vector3) -> void:
 				else:
 					e["queima"] = 4.5
 					e["queima_dps"] = 1.0
+		"sinal_grudento":
+			ideias.colar_sinal(pos)
 		"isca":
 			var mi := MeshInstance3D.new()
 			mi.mesh = ModelosItens.malha(Itens.consumivel("isca"))
@@ -3361,6 +3392,10 @@ func _aplicar_buff(item: Dictionary) -> void:
 			Som.tocar("el_fogo", jogador.position, -4.0, 1.5)
 			_avisar_item("A sala inteira se acende")
 			_aplicar_escuridao()
+		"cristal_luz":
+			_explosao(jogador.position + Vector3(0, 1.6, 0), ["gelo"], 0.6)
+			Som.tocar("morte_estilhacar", jogador.position, -8.0, 1.7)
+			ideias.recarregar_farol(60.0, "cristal")
 		"bandagem":
 			_buffs["bandagem"] = 4.0
 			Som.tocar("item_pegar", jogador.position, -6.0, 0.8)
@@ -3475,6 +3510,8 @@ func _sentar(fog: Vector3) -> void:
 		return
 	_sentado = true
 	_fogueira_atual = fog
+	if ideias.combustivel < 100.0:
+		ideias.recarregar_farol(100.0, "fogueira")
 	_cura_fogueira_t = 0.0
 	_vel = Vector3.ZERO
 	agachado = true
@@ -3939,14 +3976,6 @@ func _arremessar() -> void:
 	alvo.y = 0.0
 	var para := alvo - jogador.position
 	para.y = 0.0
-	if para.length() > 7.0:
-		alvo = jogador.position + para.normalized() * 7.0
-	# não deixa cair na água ou no abismo
-	var origem := Vector3(jogador.position.x, 0, jogador.position.z)
-	for i in 20:
-		if sala.pode_andar(alvo, 0.3):
-			break
-		alvo = alvo.lerp(origem, 0.15)
 	jogador.rotation.y = atan2(para.x, para.z)
 	_carregando = false
 	jogador.carga = 0.0
@@ -3965,15 +3994,34 @@ func _arremessar() -> void:
 	var inicio := jogador.position + Vector3(0, 1.3, 0)
 	_bolsa_fora.position = inicio
 	_bolsa_voando = true
-	var dist := inicio.distance_to(alvo)
-	var duracao := clampf(dist / 13.0, 0.15, 0.6)
+	# trajetória: quica nas paredes (até 2 vezes); cada quique ativa um item
+	var pontos := _trajetoria_bolsa(Vector3(jogador.position.x, 0, jogador.position.z), para, minf(para.length(), 7.0))
+	var quiques: Array = pontos["quiques"]
+	var caminho: Array = pontos["pontos"]
+	var dists: Array = [0.0]
+	for i in range(1, caminho.size()):
+		dists.append(float(dists[i - 1]) + (caminho[i] as Vector3).distance_to(caminho[i - 1]))
+	var total: float = maxf(0.1, dists.back())
+	var duracao := clampf(total / 13.0, 0.15, 0.95)
+	var feitos := [0]
 	var tw := _bolsa_fora.create_tween()
 	tw.tween_method(func(t: float):
 		if not is_instance_valid(_bolsa_fora) or not _bolsa_voando:
 			return
-		var pos := inicio.lerp(alvo + Vector3(0, 0.3, 0), t) + Vector3(0, 4.0 * 1.2 * t * (1.0 - t), 0)
+		var d := t * total
+		var i := 1
+		while i < caminho.size() - 1 and d > float(dists[i]):
+			i += 1
+		var seg := maxf(0.001, float(dists[i]) - float(dists[i - 1]))
+		var s := clampf((d - float(dists[i - 1])) / seg, 0.0, 1.0)
+		var chao: Vector3 = (caminho[i - 1] as Vector3).lerp(caminho[i], s)
+		var alto := lerpf(1.3, 0.3, t) + (1.2 if i == 1 else 0.6) * 4.0 * s * (1.0 - s)
+		var pos := Vector3(chao.x, alto, chao.z)
 		_bolsa_fora.position = pos
 		_bolsa_fora.rotation = Vector3(t * 9.0, t * 4.0, 0)
+		while feitos[0] < quiques.size() and d >= float(dists[quiques[feitos[0]]]):
+			_ricochete(feitos[0], caminho[quiques[feitos[0]]])
+			feitos[0] += 1
 		for e in sala.inimigos:
 			if (e["rig"] as RigVoxel).position.distance_to(Vector3(pos.x, 0.2, pos.z)) < 0.8 and pos.y < 2.0:
 				_explodir_bolsa()
@@ -3981,6 +4029,65 @@ func _arremessar() -> void:
 	tw.tween_callback(func():
 		if _bolsa_voando:
 			_explodir_bolsa())
+
+
+## Caminho da bolsa no chão: {"pontos": [...], "quiques": [índices dos pontos de quique]}.
+func _trajetoria_bolsa(origem: Vector3, para: Vector3, alcance: float) -> Dictionary:
+	var dir := Vector3(para.x, 0, para.z).normalized() if para.length() > 0.1 else _frente()
+	var pontos: Array = [origem]
+	var quiques: Array = []
+	var p := origem
+	var restante := maxf(alcance, 0.6)
+	var guarda := 0
+	while restante > 0.0 and guarda < 200:
+		guarda += 1
+		var passo := minf(0.2, restante)
+		var prox := p + dir * passo
+		if not sala.pode_andar(prox, 0.25, true):
+			if quiques.size() >= 2:
+				break
+			var livre_x := sala.pode_andar(p + Vector3(dir.x * passo, 0, 0), 0.25, true)
+			var livre_z := sala.pode_andar(p + Vector3(0, 0, dir.z * passo), 0.25, true)
+			if not livre_x:
+				dir.x = -dir.x
+			if not livre_z:
+				dir.z = -dir.z
+			if livre_x and livre_z:
+				dir = -dir
+			pontos.append(p)
+			quiques.append(pontos.size() - 1)
+			restante += 1.5
+			continue
+		p = prox
+		restante -= passo
+	# pousa em chão firme (nada de água ou abismo)
+	var ultimo: Vector3 = pontos.back()
+	for i in 20:
+		if sala.pode_andar(p, 0.3):
+			break
+		p = p.lerp(ultimo, 0.15)
+	pontos.append(p)
+	return {"pontos": pontos, "quiques": quiques}
+
+
+## A bolsa bateu na parede: o item k de dentro se ativa ali.
+func _ricochete(k: int, ponto: Vector3) -> void:
+	Som.tocar("bloqueio", ponto, -3.0, 1.2)
+	_poeira(ponto + Vector3(0, 0.5, 0), 0.6)
+	if bolsa.itens.is_empty():
+		return
+	var it: Dictionary = bolsa.itens[k % bolsa.itens.size()]
+	var el := ""
+	for x: String in Bolsa.ELEMENTOS:
+		if it.get("stats", {}).get(x, 0.0) > 0.0:
+			el = x
+			break
+	ataque_id += 1
+	_aplicar_golpe(true, Vector3(ponto.x, 0, ponto.z), 1.7, 0.7, 0.9, 1.2)
+	if el != "":
+		_explosao(ponto + Vector3(0, 0.6, 0), [el], 1.0)
+		ideias.impacto(ponto, 1.7, [el], false)
+	flutuante(ponto + Vector3(0, 1.6, 0), it["nome"], Itens.cor_raridade(it["raridade"]))
 
 
 func _criar_bolsa_solta() -> Node3D:
@@ -4109,6 +4216,7 @@ func _aplicar_golpe(area: bool, centro: Vector3, alcance: float, mult: float, fo
 		_tremor = maxf(_tremor, 0.5 + 0.15 * met)
 	_brilho_golpe = 1.0
 	var els := _elementos_atuais()
+	ideias.impacto(centro, alcance, els, pesado)
 	if els.is_empty():
 		_poeira(centro + Vector3(0, 0.2, 0), 0.5 * forca_fx)
 	else:
@@ -4165,6 +4273,7 @@ func _elementos_atuais() -> Array:
 ## pela onda do meteoro). Devolve falso se o inimigo bloqueou/aparou.
 func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mult := 1.0, pesado := false) -> bool:
 	# o que vem do atacante (bolsa, gemas, buffs) é calculado aqui, por quem golpeia
+	e["_meu_golpe_t"] = _tempo
 	var gem := {}
 	if direto and _usando_arma():
 		for g: Dictionary in _arma().get("gemas", []):
@@ -4177,6 +4286,9 @@ func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mu
 		dano *= 2
 	if _combo_ativo("fogo", "gelo") and not jogador.bolsa_na_mao:
 		dano += 1
+	var els_golpe: Array = _elementos_atuais()
+	els_golpe.append_array(gem.keys())
+	dano = ideias.aplicar_fraqueza(e, dano, els_golpe)
 	var ex := {
 		"gem": gem, "crit": critico, "kb": 0.2 * _nivel("meteoro"),
 		"fogo": _nivel("fogo") if direto or _combo_ativo("fogo", "meteoro") else 0,
@@ -4188,13 +4300,13 @@ func _ferir(e: Dictionary, direcao: Vector3, dano: int, direto: bool, postura_mu
 		var rig_c: RigVoxel = e["rig"]
 		flutuante(rig_c.position + Vector3(randf_range(-0.25, 0.25), 1.9, 0), str(dano), Color("#fff1d6") if not pesado else Color("#ffc64a"))
 		_tremor = maxf(_tremor, 0.4)
-		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
+		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo") + ideias.roubo_extra()):
 			_curar(1)
 		return true
 	var r := aplicar_ferida(e, direcao, dano, direto, pm, pesado, ex, 0)
 	if r == "ok":
 		_tremor = maxf(_tremor, 0.4)
-		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo")):
+		if direto and randf() < minf(0.85, 0.25 * _nivel("abismo") + bolsa.stat("roubo") + ideias.roubo_extra()):
 			_curar(1)
 		return true
 	resultado_golpe(r)
@@ -4380,6 +4492,7 @@ func _matar(e: Dictionary, copia := false) -> void:
 		coop.enviar_morte(e)
 	if e.get("_um_golpe", false):
 		_aniquilar(e)
+	ideias.ao_matar(e, copia)
 	if not copia:
 		ia._cancelar(e)
 		ia.ao_morrer(e)
@@ -4410,6 +4523,7 @@ func _matar(e: Dictionary, copia := false) -> void:
 	if _auto:
 		print("[bot] derrotou ", e["nome"])
 	if sala.inimigos.is_empty():
+		ideias.sala_limpa(rig.position)
 		var sala_limpa := sala
 		get_tree().create_timer(0.9).timeout.connect(func():
 			if sala == sala_limpa and not _morto:
@@ -4528,8 +4642,17 @@ func _estados(e: Dictionary, delta: float) -> float:
 	return fator
 
 
-## O explorador se despedaça; o corpo fica na sala e outro desce pela corda.
+## Vida zerou. No co-op, com alguém de pé, o explorador só cai (dá para
+## carregar até uma fogueira); senão morre de vez.
 func _morrer() -> void:
+	if ideias.pode_cair():
+		ideias.cair()
+		return
+	_morrer_de_vez()
+
+
+## O explorador se despedaça; o corpo fica na sala e outro desce pela corda.
+func _morrer_de_vez() -> void:
 	_morto = true
 	if _auto:
 		print("[bot] morreu na sala ", sala.def["id"])
@@ -4550,7 +4673,8 @@ func _morrer() -> void:
 	_buffs.clear()
 	_caidos.append({"n": explorador_n, "arma": _arma().duplicate(true), "passivas": bolsa.passivas.duplicate()})
 	var deixados := bolsa.esvaziar()
-	var corpo := {"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados, "moedas": moedas, "almas": almas}
+	var corpo := {"pos": Vector3(jogador.position.x, 0, jogador.position.z), "itens": deixados, "moedas": moedas, "almas": almas,
+		"arma_morto": (_caidos.back()["arma"] as Dictionary).duplicate(true), "n": explorador_n}
 	sala.def["corpos"].append(corpo)
 	if coop:
 		# no co-op a sala não é remontada: o corpo precisa aparecer já
@@ -4567,9 +4691,11 @@ func _morrer() -> void:
 		"estilo": estilo.duplicate(), "corrompido": andar.has("invasor") and andar["invasor"].has("mente"),
 		"estilo_txt": "golpes %d, aparos %d, rolagens %d, frascos %d" % [estilo["ataque"], estilo["aparo"], estilo["rola"], estilo["frasco"]],
 	}
+	var provocacao := ideias.provocar_morte(_ultima_causa)
+	var extra_p := ("\n“%s”" % provocacao) if provocacao != "" else ""
 	_hud_epitafio.text = narrador.narrar_morte(info, func(t: String):
 		if _hud_epitafio:
-			_hud_epitafio.text = t)
+			_hud_epitafio.text = t + extra_p) + extra_p
 	_hud_epitafio.modulate.a = 0.0
 	_hud_epitafio.visible = true
 	_hud_epitafio.create_tween().tween_property(_hud_epitafio, "modulate:a", 1.0, 1.6).set_delay(0.6)
@@ -4639,8 +4765,12 @@ func _avisos() -> void:
 		for fog: Vector3 in sala.fogueiras:
 			if _dist_chao(fog) < minf(melhor, 1.9):
 				melhor = _dist_chao(fog)
-				texto = "[E] sentar na fogueira  ·  recuperar vida e fundir gemas"
-				_interacao = _sentar.bind(fog)
+				if ideias.fogueira_apagada():
+					texto = "A fogueira está coberta de cinzas"
+					_interacao = Callable()
+				else:
+					texto = "[E] sentar na fogueira  ·  recuperar vida e fundir gemas"
+					_interacao = _sentar.bind(fog)
 		for bau in sala.baus:
 			var dist := _dist_chao(bau["pos"])
 			if dist < melhor:
@@ -4679,12 +4809,19 @@ func _avisos() -> void:
 				else:
 					texto = "[E] Elevador  ·  descer até %s" % andar["salas"][ativos.back()]["titulo"]
 					_interacao = _usar_elevador.bind(ativos.back())
+			elif not ativos.has(sala.def["id"]) and ideias.elevador_quebrado():
+				texto = "Elevador sem uma engrenagem  ·  ela está em algum lugar do andar"
+				_interacao = Callable()
 			elif not ativos.has(sala.def["id"]):
 				texto = "[E] Ativar o elevador  ·  atalho até o acampamento"
 				_interacao = _ativar_elevador
 			else:
 				texto = "[E] Subir ao acampamento"
 				_interacao = _usar_elevador.bind(_id_acampamento())
+		var extra := ideias.interacao_perto(melhor)
+		if not extra.is_empty():
+			texto = extra["texto"]
+			_interacao = extra["acao"]
 		if not _alvo_fatal().is_empty():
 			texto = "[Clique] GOLPE FATAL"
 		if sala.def["tipo"] == "escada" and _interacao.is_null():
@@ -5666,7 +5803,7 @@ func _criar_hud() -> void:
 	var ajuda := _rotulo(camada, Vector2.ZERO, 14, Color("#8a93a3"))
 	_hud_ajuda = ajuda
 	_ancorar(ajuda, Control.PRESET_BOTTOM_LEFT, 40, -32, 1500, -12)
-	ajuda.text = "WASD andar · Mouse mira · Clique golpe (segurar = forte · arco: puxar) · Direito guarda/aparar · Shift rolar · Q arma/bolsa · C agachar · R frasco · 1-6 atalhos · rodinha zoom · F arremessar bolsa · E interagir · Tab bolsa · K árvore · M mapa · F1 ajuda · Esc pausa"
+	ajuda.text = "WASD andar · Mouse mira · Clique golpe (segurar = forte · arco: puxar) · Direito guarda/aparar · Shift rolar · Q arma/bolsa · C agachar · R frasco · 1-6 atalhos · rodinha zoom · F arremessar bolsa · G escudo · L farol · E interagir · Tab bolsa · K árvore · M mapa · F1 ajuda · Esc pausa"
 
 	_hud_narrador = _rotulo(camada, Vector2.ZERO, 14, Color("#8f7fd8"))
 	_ancorar(_hud_narrador, Control.PRESET_BOTTOM_RIGHT, -420, -32, -24, -12)
@@ -5796,6 +5933,14 @@ func _unhandled_input(evento: InputEvent) -> void:
 		return
 	if coop and _ui_cheia():
 		return
+	if ideias.modal_aberto():
+		if evento is InputEventKey and evento.pressed and not evento.echo:
+			ideias.tecla_modal((evento as InputEventKey).keycode)
+		return
+	if ideias.caido:
+		if evento is InputEventKey and evento.pressed and (evento as InputEventKey).keycode == KEY_R:
+			ideias.desistir()
+		return
 	if evento is InputEventMouseButton:
 		var mb := evento as InputEventMouseButton
 		if _inv_aberto or _morto or _loja_aberta:
@@ -5873,6 +6018,13 @@ func _unhandled_input(evento: InputEvent) -> void:
 			_mapa.abrir()
 		KEY_F:
 			_arremessar()
+		KEY_G:
+			ideias.arremessar_escudo()
+		KEY_L:
+			ideias.alternar_farol()
+		KEY_T:
+			if coop:
+				coop.alternar_tocha()
 		KEY_1, KEY_KP_1: _usar_atalho(0)
 		KEY_2, KEY_KP_2: _usar_atalho(1)
 		KEY_3, KEY_KP_3: _usar_atalho(2)
@@ -5888,6 +6040,67 @@ func _unhandled_input(evento: InputEvent) -> void:
 			get_tree().change_scene_to_file("res://scenes/vitrine/bestiario.tscn")
 		KEY_F3:
 			get_tree().change_scene_to_file("res://scenes/vitrine/vitrine.tscn")
+
+
+## Teste de fumaça das ideias: chama cada sistema e imprime o que aconteceu.
+func _testar_ideias() -> void:
+	var rng_t := RandomNumberGenerator.new()
+	rng_t.seed = 4
+	var passo := func(nome: String): print("[teste] ", nome)
+	almas = 200
+	_atualizar_almas()
+	bolsa.equipado["escudo"] = Itens.gerar(rng_t, 2, 1, "broquel")
+	bolsa.equipado["bolso"] = Itens.gerar(rng_t, 2, 1, "espada")
+	bolsa.adicionar(Itens.gerar(rng_t, 2, 1, "brasa_viva"))
+	arma_ativa = true
+	_atualizar_bolsa()
+	passo.call("escudo")
+	ideias.arremessar_escudo()
+	await get_tree().create_timer(1.2).timeout
+	passo.call("ricochete")
+	_arremessar()
+	await get_tree().create_timer(1.5).timeout
+	_recolher_bolsa()
+	passo.call("sinal")
+	_efeito_lancado("sinal_grudento", jogador.position + Vector3(2, 0, 0))
+	passo.call("ferreiro")
+	ideias._reforjar("bolso", 2, 10)
+	ideias._reforjar("escudo", 1, 10)
+	print("[teste] arma: ", bolsa.equipado["bolso"]["nome"])
+	passo.call("pacto")
+	ideias._aceitar_pacto(Ideias.PACTOS[0])
+	print("[teste] vida max ", _vida_max(), " mult ", ideias.mult_dano())
+	passo.call("memoria")
+	for k in 50:
+		ideias._memoria_arma({"nome": "goblin_catador"})
+	print("[teste] arma: ", bolsa.equipado["bolso"]["nome"])
+	passo.call("fraqueza")
+	print("[teste] goblin teme ", Ideias.fraqueza("goblin_catador"))
+	for ev in ["eclipse", "magnetica", "cinzas", "lua_sangue"]:
+		passo.call("evento " + ev)
+		eventos.forcar(ev)
+		await get_tree().create_timer(1.0).timeout
+	eventos.forcar("")
+	passo.call("farol")
+	ideias.alternar_farol()
+	ideias.alternar_farol()
+	ideias.combustivel = 10.0
+	_aplicar_buff(Itens.consumivel("cristal_luz"))
+	print("[teste] combustivel ", ideias.combustivel)
+	passo.call("modal")
+	ideias._abrir_ferreiro()
+	await get_tree().create_timer(0.5).timeout
+	ideias.tecla_modal(KEY_ESCAPE)
+	ideias._abrir_pacto()
+	ideias.fechar_modal()
+	passo.call("provocar")
+	print("[teste] ", ideias.provocar_morte("Goblin Teste"), " | ", ideias.provocar_morte("Goblin Teste"))
+	for k in 4:
+		ideias.ao_atravessar("o")
+	passo.call("parede")
+	if not sala.inimigos.is_empty():
+		ideias.contra_parede(sala.inimigos[0], Vector3(3, 0, 0))
+	passo.call("fim")
 
 
 ## Nova expedição: seed nova, andar 1, bolsa vazia.

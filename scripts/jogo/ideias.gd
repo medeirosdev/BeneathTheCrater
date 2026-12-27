@@ -250,6 +250,7 @@ func processar(delta: float) -> void:
 	_processar_luz_inimigos()
 	_processar_magnetismo(delta)
 	_processar_caido(delta)
+	_avisar_colega_caido(delta)
 	_checar_reviver()
 
 
@@ -1396,6 +1397,28 @@ func desistir() -> void:
 	m._morrer_de_vez()
 
 
+## Quem está de pé fica sabendo que um companheiro caiu e como salvá-lo.
+var _aviso_colega_t := 0.0
+
+
+func _avisar_colega_caido(delta: float) -> void:
+	if m.coop == null or caido or carregando != 0 or m._morto:
+		return
+	_aviso_colega_t -= delta
+	if _aviso_colega_t > 0.0:
+		return
+	_aviso_colega_t = 3.0
+	for a in m.coop.alvos():
+		if a["id"] != 0 and a["morto"]:
+			m._avisar_item("%s caiu!  Chegue perto e aperte [E] para carregar até uma fogueira" % Rede.jogadores.get(a["id"], {}).get("nome", "Um companheiro"))
+			return
+
+
+## Segundos caído sem ninguém carregar até renascer sozinho.
+const ESPERA_CAIDO := 40.0
+var _lembrete_caido_t := 0.0
+
+
 func _processar_caido(delta: float) -> void:
 	if not caido:
 		return
@@ -1411,8 +1434,21 @@ func _processar_caido(delta: float) -> void:
 			_todos_t = 0.0
 			_caido_t = 99.0
 			desistir()
+			return
 	else:
 		_todos_t = 0.0
+	# ninguém veio buscar: renasce sozinho pela corda
+	if carregado_por == 0 and _caido_t >= ESPERA_CAIDO:
+		desistir()
+		return
+	# lembrete fixo (o título some): o que fazer enquanto está caído
+	_lembrete_caido_t -= delta
+	if _lembrete_caido_t <= 0.0:
+		_lembrete_caido_t = 1.0
+		if carregado_por != 0:
+			m._avisar_item("Caído · sendo carregado até a fogueira")
+		else:
+			m._avisar_item("CAÍDO · o companheiro te carrega com [E] até uma fogueira  ·  [R] renascer agora  ·  renasce sozinho em %ds" % ceili(ESPERA_CAIDO - _caido_t))
 
 
 func ser_carregado(por: int) -> void:

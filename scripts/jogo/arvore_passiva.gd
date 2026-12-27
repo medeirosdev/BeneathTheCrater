@@ -175,7 +175,53 @@ static func gerar(semente: int) -> Dictionary:
 				continue
 			if a["pos"].distance_to(b["pos"]) < 70.0 and rng.randf() < 0.45 and not arv["viz"][i].has(j):
 				_ligar(arv, i, j)
+	_afastar(arv)
 	return arv
+
+
+## Empurra nós que ficaram uns em cima dos outros (rodas e galhos de regiões
+## vizinhas se cruzam): repulsão simples até todo par ter folga.
+static func _afastar(arv: Dictionary) -> void:
+	const RAIO := {"pequeno": 7.0, "notavel": 15.0, "chave": 22.0, "inicio": 18.0}
+	const FOLGA := 16.0
+	var nos: Array = arv["nos"]
+	var celula := (22.0 * 2.0 * 1.6 + FOLGA) * ESCALA
+	for volta in 60:
+		var mexeu := false
+		var grade := {}
+		for i in nos.size():
+			var p: Vector2 = nos[i]["pos"]
+			var c := Vector2i(floori(p.x / celula), floori(p.y / celula))
+			if not grade.has(c):
+				grade[c] = []
+			grade[c].append(i)
+		for c: Vector2i in grade:
+			for dx in [-1, 0, 1]:
+				for dy in [-1, 0, 1]:
+					var viz := c + Vector2i(dx, dy)
+					if not grade.has(viz):
+						continue
+					for i: int in grade[c]:
+						for j: int in grade[viz]:
+							if j <= i:
+								continue
+							var a: Dictionary = nos[i]
+							var b: Dictionary = nos[j]
+							var minimo: float = (float(RAIO[a["tipo"]]) + float(RAIO[b["tipo"]])) * ESCALA * 1.6 + FOLGA * ESCALA
+							var d: Vector2 = b["pos"] - a["pos"]
+							var dist := d.length()
+							if dist >= minimo:
+								continue
+							mexeu = true
+							var dir := d / dist if dist > 0.01 else Vector2.from_angle(float(i * 7 + j))
+							var empurra := (minimo - dist) * 0.5
+							if i == 0:
+								b["pos"] += dir * empurra * 2.0
+							else:
+								a["pos"] -= dir * empurra
+								b["pos"] += dir * empurra
+		if not mexeu:
+			break
 
 
 static func _regiao(arv: Dictionary, rng: RandomNumberGenerator, reg: String, ang: float, setor: float, raiz: int) -> void:

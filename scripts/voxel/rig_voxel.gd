@@ -131,6 +131,17 @@ var passo_golpe := 0
 ## Nó na mão direita que segura a arma (ModelosItens.prender): gira a arma
 ## em relação ao braço.
 var punho: Node3D
+## Corda do arco na mão (ModelosItens._montar_corda): puxada até a mão direita.
+var corda: Dictionary = {}
+## Caído no co-op: corpo inteiro estendido no chão (não se desfaz), com uma
+## brasa pulsando no peito para os amigos acharem e carregarem.
+var deitado := false
+var _luz_caido: OmniLight3D
+## Giro parado: os pés dão passinhos em vez de girar como um peão.
+var _yaw_antes := INF
+var _giro_vel := 0.0
+var _giro_k := 0.0
+var _fase_giro := 0.0
 ## Morte "aniquilado" (morreu num golpe só): explode na hora, muito mais forte,
 ## jogando os voxels na direção do golpe.
 var super_morte := false
@@ -227,7 +238,27 @@ func parar_acao() -> void:
 
 
 ## Volta à vida (limpa os destroços e remonta as partes).
+## Cai estendido no chão e fica lá (o oposto de MORRER, que desfaz o corpo).
+func deitar(sim: bool) -> void:
+	if deitado == sim:
+		return
+	deitado = sim
+	if sim:
+		_acao = -1
+		carga = 0.0
+		if not is_instance_valid(_luz_caido):
+			_luz_caido = OmniLight3D.new()
+			_luz_caido.light_color = Color("#ff7a3a")
+			_luz_caido.omni_range = 3.2
+			_luz_caido.position = Vector3(0, 0.6, 0)
+			add_child(_luz_caido)
+	elif is_instance_valid(_luz_caido):
+		_luz_caido.queue_free()
+		_luz_caido = null
+
+
 func reviver() -> void:
+	deitar(false)
 	morto = false
 	guarda = false
 	atordoado = false
@@ -277,6 +308,54 @@ func definir_aura(cor: Color, partes: Array = []) -> void:
 		m.set_instance_shader_parameter("aura", cor)
 
 
+func _pose_deitado() -> void:
+	# de costas no chão, braços abertos, respirando fraco
+	var resp := sin(_t * 2.2)
+	_raiz.transform = Transform3D(Basis(Vector3.RIGHT, -PI * 0.5), Vector3(0, 0.22, 0.75))
+	_rot("braco_e", Vector3.BACK, -0.9)
+	_rot("braco_d", Vector3.BACK, 0.7)
+	_rot("braco_d", Vector3.RIGHT, -0.3)
+	_rot("perna_e", Vector3.BACK, -0.15)
+	_rot("perna_d", Vector3.BACK, 0.25)
+	_rot("cabeca", Vector3.UP, 0.5)
+	if _partes.has("tronco"):
+		_partes["tronco"].scale = Vector3(1.0 + resp * 0.03, 1.0, 1.0 + resp * 0.03)
+	if is_instance_valid(_luz_caido):
+		_luz_caido.light_energy = 1.2 + 0.9 * (0.5 + 0.5 * sin(_t * 3.0))
+
+
+## Só a corda vai para trás: com o arco puxado ela segue a mão direita.
+func atualizar_corda() -> void:
+	var arco: MeshInstance3D = corda.get("arco")
+	if not is_instance_valid(arco) or not arco.is_inside_tree():
+		if not is_instance_valid(arco):
+			corda = {}
+		return
+	var ponto: Vector3 = corda["repouso"]
+	if carga > 0.0 and arma == "arco" and _partes.has("braco_d"):
+		var braco: Node3D = _partes["braco_d"]
+		var mao := braco.global_transform * ModelosItens.MAO
+		var local := arco.global_transform.affine_inverse() * mao
+		# no plano do arco, só para trás (lado da corda) e perto do meio
+		var rep: Vector3 = corda["repouso"]
+		var meio_alt: float = absf(float(corda["b"].y) - float(corda["a"].y))
+		ponto = Vector3(minf(rep.x, local.x), clampf(local.y, rep.y - meio_alt * 0.15, rep.y + meio_alt * 0.15), clampf(local.z, -0.3, 0.3))
+		if rep.x - ponto.x > meio_alt * 0.75:
+			ponto.x = rep.x - meio_alt * 0.75
+	var segs: Array = corda["segs"]
+	for i in 2:
+		var ponta: Vector3 = corda["a"] if i == 0 else corda["b"]
+		var s: MeshInstance3D = segs[i]
+		var eixo := ponto - ponta
+		var y := eixo.normalized()
+		var x := y.cross(Vector3.BACK)
+		if x.length() < 0.01:
+			x = Vector3.RIGHT
+		x = x.normalized()
+		var z := x.cross(y).normalized()
+		s.transform = Transform3D(Basis(x, y * eixo.length(), z), (ponta + ponto) * 0.5)
+
+
 ## Tinge as malhas das partes dadas (cor.a = quanto).
 func definir_tinta(cor: Color, partes: Array) -> void:
 	for nome: String in partes:
@@ -295,6 +374,15 @@ func _process(delta: float) -> void:
 	if morto:
 		_processar_morte(delta)
 		return
+	if delta > 0.0:
+		if _yaw_antes == INF:
+			_yaw_antes = rotation.y
+		var vel_giro := wrapf(rotation.y - _yaw_antes, -PI, PI) / delta
+		_yaw_antes = rotation.y
+		_giro_vel = lerpf(_giro_vel, vel_giro, minf(1.0, delta * 12.0))
+		var quer := clampf((absf(_giro_vel) - 0.6) / 3.0, 0.0, 1.0) * (1.0 - _passo)
+		_giro_k = move_toward(_giro_k, quer, delta * (10.0 if quer > _giro_k else 4.0))
+		_fase_giro += absf(_giro_vel) * delta * 2.4 + _giro_k * delta * 6.0
 	_suave_guarda = move_toward(_suave_guarda, 1.0 if guarda else 0.0, delta * 9.0)
 	_suave_agachado = move_toward(_suave_agachado, 1.0 if agachado else 0.0, delta * 6.0)
 	_suave_atordoado = move_toward(_suave_atordoado, 1.0 if atordoado else 0.0, delta * 5.0)
@@ -317,6 +405,9 @@ func _process(delta: float) -> void:
 		if _partes.has(nome):
 			_partes[nome].scale = Vector3.ONE * escala_partes[nome]
 	_raiz.transform = Transform3D.IDENTITY
+	if deitado:
+		_pose_deitado()
+		return
 
 	match locomocao:
 		Locomocao.BIPEDE: _bipede()
@@ -341,6 +432,8 @@ func _process(delta: float) -> void:
 	_pose_da_acao()
 	if _acao in [Estado.ROLAR, Estado.DESLIZE, Estado.MERGULHO, Estado.RECUO]:
 		_nao_afundar()
+	if not corda.is_empty():
+		atualizar_corda()
 
 
 func _pose_da_acao() -> void:
@@ -417,6 +510,20 @@ func _bipede() -> void:
 	_rot("cabeca", Vector3.RIGHT, sin(_t * 1.7) * 0.04)
 	_rot("cabeca", Vector3.UP, sin(_t * 0.6) * 0.15 * (1.0 - a))
 	_rot("bolsa", Vector3.RIGHT, absf(sin(c)) * 0.12 * a + respira * 0.03)
+	if _giro_k > 0.01:
+		# passinhos no lugar: cada pé levanta e pousa, e as pernas ficam um
+		# pouco para trás do giro (o corpo vira primeiro, os pés acompanham)
+		var k := _giro_k
+		var atraso := clampf(-_giro_vel * 0.07, -0.45, 0.45) * k
+		var fe := maxf(0.0, sin(_fase_giro))
+		var fd := maxf(0.0, -sin(_fase_giro))
+		_rot("perna_e", Vector3.UP, atraso)
+		_rot("perna_d", Vector3.UP, atraso)
+		_rot("perna_e", Vector3.RIGHT, -0.45 * fe * k)
+		_rot("perna_d", Vector3.RIGHT, -0.45 * fd * k)
+		_mover("tronco", Vector3(0, (fe + fd) * 0.025 * k, 0))
+		_rot("braco_e", Vector3.RIGHT, 0.18 * fd * k)
+		_rot("braco_d", Vector3.RIGHT, 0.18 * fe * k)
 
 
 func _aranha() -> void:
@@ -653,14 +760,18 @@ func _carregando() -> void:
 	var c := clampf(carga, 0.0, 1.0)
 	var tremor := sin(_t * 70.0) * 0.04 * c
 	if arma == "arco":
-		# puxa a corda: braço esquerdo esticado, direito recuando
-		_rot("tronco", Vector3.UP, 0.35)
+		# de lado para o alvo: braço esquerdo esticado segurando o arco parado;
+		# o direito dobra (encurta) e recua até o rosto puxando SÓ a corda
+		_rot("tronco", Vector3.UP, 0.55)
 		_rot("braco_e", Vector3.RIGHT, -1.55)
-		_rot("braco_e", Vector3.BACK, -0.35)
+		_rot("braco_e", Vector3.BACK, -0.55)
 		var cansa := (sin(_t * 41.0) * 0.6 + sin(_t * 67.0) * 0.4) * 0.09 * tremor_arco
 		_rot("braco_e", Vector3.UP, cansa)
-		_rot("braco_d", Vector3.RIGHT, -1.45 + 0.1 * c + tremor + cansa)
-		_rot("braco_d", Vector3.BACK, 0.5 + 0.5 * c)
+		_rot("braco_d", Vector3.RIGHT, -1.5 + tremor + cansa)
+		_rot("braco_d", Vector3.BACK, 0.75 + 0.35 * c)
+		if _partes.has("braco_d"):
+			var esc: float = escala_partes.get("braco_d", 1.0)
+			_partes["braco_d"].scale = Vector3(esc, esc * lerpf(0.8, 0.32, c), esc)
 		_rot("tronco", Vector3.RIGHT, -0.08 * c)
 		_raiz.position.x += cansa * 0.12
 		return

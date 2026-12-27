@@ -28,6 +28,8 @@ static func criar(sala: Sala, dir: String, estado: String) -> MarcaPorta:
 	m.position = sala.pos_porta(dir)
 	m.rotation.y = atan2(n.x, n.z)
 	sala.add_child(m)
+	# toda porta tem a parede de névoa no vão (a do guardião é dourada)
+	m._parede_nevoa(Color(1.0, 0.9, 0.62) if estado == "selo" else Color(0.86, 0.9, 1.0), 0.8 if estado == "selo" else 0.6)
 	match estado:
 		"inexplorada":
 			m._por_luz(COR_NEVOA, 0.7, 2.6)
@@ -42,6 +44,35 @@ static func criar(sala: Sala, dir: String, estado: String) -> MarcaPorta:
 		"fogueira":
 			m._por_luz(COR_FOGUEIRA, 0.7, 2.6)
 	return m
+
+
+static var _shader_nevoa: Shader
+
+
+## Cortina de névoa branca preenchendo o vão (como nas portas de chefe).
+func _parede_nevoa(cor: Color, forca: float) -> void:
+	if _shader_nevoa == null:
+		_shader_nevoa = load("res://assets/shaders/nevoa_porta.gdshader")
+	var mat := ShaderMaterial.new()
+	mat.shader = _shader_nevoa
+	mat.set_shader_parameter("cor", cor)
+	mat.set_shader_parameter("forca", forca)
+	mat.set_shader_parameter("semente", randf() * 50.0)
+	for k in 2:
+		var q := QuadMesh.new()
+		q.size = Vector2(1.3, 2.35)
+		var mi := MeshInstance3D.new()
+		mi.mesh = q
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.position = Vector3(0, 1.17, -0.05 + k * 0.22)
+		add_child(mi)
+	var luz := OmniLight3D.new()
+	luz.light_color = cor
+	luz.light_energy = 0.5
+	luz.omni_range = 2.0
+	luz.position = Vector3(0, 1.0, 0.5)
+	add_child(luz)
 
 
 ## Luz do outro lado do vão: ilumina o chão na frente da porta.

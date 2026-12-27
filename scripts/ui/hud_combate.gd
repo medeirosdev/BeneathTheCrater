@@ -328,7 +328,8 @@ func _barras_inimigo(e: Dictionary, p: Vector2) -> void:
 	if e.get("afixo", "") != "":
 		largura = 110.0
 		var ca: Color = m.ia.cor_afixo(e)
-		_texto_centro("★ " + String(e["titulo"]), p + Vector2(0, -8), 15, ca.lerp(Color.WHITE, 0.3))
+		# só o afixo: nome de criatura comum fica para o bestiário
+		_texto_centro("★ " + String(IAInimigos.AFIXOS[e["afixo"]]["nome"]), p + Vector2(0, -8), 15, ca.lerp(Color.WHITE, 0.3))
 	if e.get("furia", false):
 		_texto_centro("FÚRIA", p + Vector2(0, 30), 12, Color(1, 0.35, 0.2, 0.6 + 0.4 * sin(_t * 9.0)))
 	var teme: String = m.ideias.fraqueza_revelada(e["nome"])

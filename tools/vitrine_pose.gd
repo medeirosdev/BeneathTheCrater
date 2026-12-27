@@ -5,6 +5,8 @@ extends Node3D
 var _captura := ""
 var _t := 0.0
 var _carga := -1.0
+var _cam := ""
+var _ang := INF
 
 
 func _ready() -> void:
@@ -20,6 +22,8 @@ func _ready() -> void:
 				"escudo": escudo = p[1]
 				"guarda": guarda = p[1] == "1"
 				"carga": _carga = float(p[1])
+				"cam": _cam = p[1]
+				"ang": _ang = deg_to_rad(float(p[1]))
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("#1a2030")
@@ -32,6 +36,8 @@ func _ready() -> void:
 	sol.rotation_degrees = Vector3(-45, 30, 0)
 	add_child(sol)
 	var angulos := [0.0, PI * 0.5, PI, -PI * 0.5]
+	if _ang != INF:
+		angulos = [_ang]
 	for i in angulos.size():
 		var rig := ModelosVoxel.rig("explorador")
 		add_child(rig)
@@ -51,7 +57,22 @@ func _ready() -> void:
 	cam.position = Vector3(3.6, 4.0, 6.0)
 	add_child(cam)
 	cam.look_at(Vector3(3.6, 0.9, 0))
-	get_window().size = Vector2i(1400, 500)
+	if _ang != INF:
+		cam.size = 2.6
+		var dir := Vector3(0.0, sin(1.25), cos(1.25)) if _cam != "lado" else Vector3(0, 0.15, 1).normalized()
+		cam.position = Vector3(0, 0.9, 0) + dir * 10.0
+		cam.look_at(Vector3(0, 0.9, 0))
+		get_window().size = Vector2i(700, 700)
+	elif _cam == "jogo":
+		cam.size = 3.2
+		cam.position = Vector3(3.6, 0.9, 0) + Vector3(0.0, sin(0.9), cos(0.9)) * 10.0
+		cam.look_at(Vector3(3.6, 0.9, 0))
+	elif _cam == "perto":
+		cam.size = 2.2
+		cam.position = Vector3(2.4, 1.2, 6.0)
+		cam.look_at(Vector3(2.4, 1.0, 0))
+	if _ang == INF:
+		get_window().size = Vector2i(1400, 500)
 
 
 func _process(delta: float) -> void:

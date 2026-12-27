@@ -64,6 +64,16 @@ environment/defaults/default_clear_color=Color(0.05, 0.06, 0.09, 1)
 
 [shader_globals]
 
+molhado={
+"type": "float",
+"value": 0.0
+}
+
+detalhe_superficie={
+"type": "float",
+"value": 1.0
+}
+
 brilho_emissao={
 "type": "float",
 "value": 0.7

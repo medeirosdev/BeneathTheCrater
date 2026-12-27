@@ -11,6 +11,15 @@ extends PanelContainer
 
 signal destacado(secao: int, indice: int)
 signal escolhido(secao: int, indice: int)
+## Arrastou um item de um espaço para outro com o mouse.
+signal arrastado(de_secao: int, de_indice: int, para_secao: int, para_indice: int)
+## Soltou o item arrastado fora do painel.
+signal arrastado_fora(secao: int, indice: int)
+## Botão direito (ou clique duplo) num item: usar/equipar.
+signal usar(secao: int, indice: int)
+## Deixa arrastar itens entre os espaços (inventário sim, loja não).
+var arrastavel := false
+var _arrasto: Dictionary = {}
 
 const TAM_SLOT := 88
 ## Tamanho do espaço (o inventário usa menor para caber a mochila).
@@ -239,8 +248,50 @@ func _slot(si: int, i: int, it: Dictionary, sec: Dictionary) -> Control:
 			sel_secao = si
 			sel = i
 			_pintar()
-			escolhido.emit(si, i))
+			if (ev as InputEventMouseButton).double_click and not it.is_empty():
+				usar.emit(si, i)
+			else:
+				escolhido.emit(si, i)
+		elif ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT and not it.is_empty():
+			sel_secao = si
+			sel = i
+			_pintar()
+			usar.emit(si, i))
+	if arrastavel:
+		slot.set_drag_forwarding(
+			func(_pos: Vector2) -> Variant:
+				if it.is_empty():
+					return null
+				var previa := TextureRect.new()
+				previa.texture = Icones.de(it)
+				previa.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				previa.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				previa.size = Vector2(tam_slot, tam_slot)
+				previa.position = -Vector2(tam_slot, tam_slot) * 0.5
+				previa.modulate = Color(1, 1, 1, 0.85)
+				var raiz := Control.new()
+				raiz.add_child(previa)
+				slot.set_drag_preview(raiz)
+				_arrasto = {"secao": si, "indice": i}
+				Som.ui("mover")
+				return {"painel_item": true, "secao": si, "indice": i},
+			func(_pos: Vector2, dados: Variant) -> bool:
+				return dados is Dictionary and (dados as Dictionary).has("painel_item"),
+			func(_pos: Vector2, dados: Variant) -> void:
+				var d: Dictionary = dados
+				_arrasto = {}
+				if d["secao"] != si or d["indice"] != i:
+					arrastado.emit(d["secao"], d["indice"], si, i))
 	return slot
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_DRAG_END and not _arrasto.is_empty():
+		var a := _arrasto
+		_arrasto = {}
+		# soltou fora do painel: larga no chão
+		if not get_viewport().gui_is_drag_successful() and not get_global_rect().has_point(get_global_mouse_position()):
+			arrastado_fora.emit(a["secao"], a["indice"])
 
 
 func _pintar() -> void:

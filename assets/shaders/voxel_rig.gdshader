@@ -23,6 +23,8 @@ instance uniform vec4 miolo = vec4(0.25, 0.03, 0.03, 1.0);
 varying vec3 pos_local;
 varying vec3 normal_local;
 
+#include "res://assets/shaders/superficie.gdshaderinc"
+
 void vertex() {
 	pos_local = VERTEX;
 	normal_local = NORMAL;
@@ -44,9 +46,14 @@ void fragment() {
 		ROUGHNESS = 0.9;
 		EMISSION = miolo.rgb * 0.25;
 	} else {
+		// criaturas: detalhe no espaço local (não "escorre" quando andam)
+		vec3 n_relevo;
+		vec2 det = sp_detalhe(pos_local * 1.4, normal_local, n_relevo);
+		NORMAL = normalize((VIEW_MATRIX * MODEL_MATRIX * vec4(n_relevo, 0.0)).xyz);
 		vec3 base = mix(COLOR.rgb, tinta.rgb * (0.4 + 1.6 * dot(COLOR.rgb, vec3(0.3, 0.59, 0.11))), tinta.a);
+		base *= 1.0 + det.x * 0.06;
 		ALBEDO = mix(mix(base, aura.rgb, aura.a * 0.35), vec3(1.0), flash * 0.8);
-		ROUGHNESS = UV.y;
+		ROUGHNESS = clamp(UV.y + det.y * 0.25, 0.04, 1.0);
 		SPECULAR = 0.45;
 		EMISSION = COLOR.rgb * UV.x * energia_brilho * brilho_emissao + vec3(1.0, 0.92, 0.85) * flash * 1.2
 			+ aura.rgb * aura.a * (0.6 + 1.4 * pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 2.0));

@@ -1214,7 +1214,7 @@ func _fx_corte(d: Dictionary) -> void:
 		mat.vertex_color_use_as_albedo = true
 		mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		im.surface_begin(Mesh.PRIMITIVE_TRIANGLES, mat)
-		var r0 := alc * (0.82 if forma == "garra" else 0.55)
+		var r0 := alc * (0.82 if forma == "garra" else (0.12 if forma == "estocada" else 0.55))
 		for k in passos:
 			var a0 := -meio + 2.0 * meio * k / passos
 			var a1 := -meio + 2.0 * meio * (k + 1) / passos

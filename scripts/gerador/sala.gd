@@ -170,7 +170,12 @@ func ponto_livre() -> Vector3:
 	return centro_celula(cx, cz)
 
 
-func pode_andar(p: Vector3, raio: float, flutua := false) -> bool:
+## Obstáculos baixos (caixote, barril...): pulando ou atirando, passa por cima.
+const BAIXOS := ["caixote", "barril", "canos", "viga", "console"]
+
+
+## `por_cima`: no ar (pulo) ou flecha voando: ignora os obstáculos baixos.
+func pode_andar(p: Vector3, raio: float, flutua := false, por_cima := false) -> bool:
 	for dir: String in DIRS:
 		if tem_porta(dir) and _no_vao(p, dir):
 			return true
@@ -184,15 +189,19 @@ func pode_andar(p: Vector3, raio: float, flutua := false) -> bool:
 				return false
 	var q := Vector2(p.x, p.z)
 	for ob in obstaculos:
+		if por_cima and ob.size() > 2 and ob[2]:
+			continue
 		if q.distance_to(ob[0]) < ob[1] + raio:
 			return false
 	return true
 
 
 ## Empurra um ponto para fora dos obstáculos redondos (para deslizar em volta).
-func desviar_obstaculos(p: Vector3, raio: float) -> Vector3:
+func desviar_obstaculos(p: Vector3, raio: float, por_cima := false) -> Vector3:
 	var q := Vector2(p.x, p.z)
 	for ob in obstaculos:
+		if por_cima and ob.size() > 2 and ob[2]:
+			continue
 		var dq: Vector2 = q - ob[0]
 		var minimo: float = ob[1] + raio + 0.01
 		var dist := dq.length()
@@ -730,7 +739,7 @@ func _decor() -> void:
 			if vizinhos < 4:
 				continue
 			_ocupadas[c] = true
-			obstaculos.append([Vector2(p.x, p.z), raio])
+			obstaculos.append([Vector2(p.x, p.z), raio, nome in BAIXOS])
 		var mi := _por(ModelosVoxel.obter(nome), p + Vector3(0, 0.2, 0), _rng.randf_range(0, 360))
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if raio == 0.0 else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		postos += 1
@@ -1160,8 +1169,11 @@ func _itens() -> void:
 	for i in def["baus"].size():
 		var b: Dictionary = def["baus"][i]
 		var p: Vector3 = tirar_livre.call()
-		var no := _por(ModelosVoxel.obter("bau"), p, rng.randf_range(-30, 30))
+		var no := _por(ModelosVoxel.obter("bau_aberto" if b["aberto"] else "bau"), p, rng.randf_range(-30, 30))
 		obstaculos.append([Vector2(p.x, p.z), 0.45])
+		if b["aberto"]:
+			# já aberto (nesta ou noutra visita): fica aberto e não abre de novo
+			continue
 		var luz: OmniLight3D = null
 		if not b["aberto"]:
 			luz = OmniLight3D.new()
@@ -1285,6 +1297,40 @@ func _mostrar_item(item: Dictionary) -> void:
 	brilho.mesh = cubo
 	brilho.position = Vector3(0, 0.1, 0)
 	no.add_child(brilho)
+	# Anel aceso no chão em TODO item (até o comum): dá para achar de longe
+	var anel := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.42
+	tor.outer_radius = 0.52
+	tor.rings = 24
+	tor.ring_segments = 6
+	var mat_anel := StandardMaterial3D.new()
+	mat_anel.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat_anel.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var cor_anel := Color("#f4efe2") if r <= 0 else cor
+	mat_anel.albedo_color = Color(cor_anel.r, cor_anel.g, cor_anel.b, 0.85)
+	tor.material = mat_anel
+	anel.mesh = tor
+	anel.scale = Vector3(1.0, 0.15, 1.0)
+	anel.position = Vector3(0, 0.36, 0)
+	anel.name = "Anel"
+	no.add_child(anel)
+	# coluninha de luz curta (os raros ganham o feixe alto abaixo)
+	if r < 3:
+		var col := MeshInstance3D.new()
+		var cc := CylinderMesh.new()
+		cc.top_radius = 0.02
+		cc.bottom_radius = 0.1
+		cc.height = 1.4
+		var mat_col := StandardMaterial3D.new()
+		mat_col.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat_col.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat_col.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		mat_col.albedo_color = Color(cor_anel.r, cor_anel.g, cor_anel.b, 0.35)
+		cc.material = mat_col
+		col.mesh = cc
+		col.position = Vector3(0, 1.05, 0)
+		no.add_child(col)
 	# Épico e lendário: feixe de luz subindo do chão.
 	if r >= 3:
 		var feixe := MeshInstance3D.new()
@@ -1337,6 +1383,7 @@ func abrir_bau(bau: Dictionary) -> Array[Dictionary]:
 	baus.erase(bau)
 	if bau["luz"]:
 		(bau["luz"] as Node3D).queue_free()
+	mostrar_bau_aberto(bau)
 	var rng := RandomNumberGenerator.new()
 	rng.randomize()  # baús sorteiam na hora (RNG), não pela seed
 	var lista: Array[Dictionary] = []
@@ -1350,6 +1397,17 @@ func abrir_bau(bau: Dictionary) -> Array[Dictionary]:
 	if bau["def"].get("gema", false):
 		lista.append(Itens.gema_aleatoria(rng, andar_n))
 	return lista
+
+
+## Troca o modelo pelo do baú aberto (com um pulinho da tampa).
+func mostrar_bau_aberto(bau: Dictionary) -> void:
+	var no: MeshInstance3D = bau.get("no")
+	if not is_instance_valid(no):
+		return
+	no.mesh = ModelosVoxel.obter("bau_aberto")
+	var tw := no.create_tween()
+	no.scale = Vector3(1.1, 0.85, 1.1)
+	tw.tween_property(no, "scale", Vector3.ONE, 0.35).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func esvaziar_corpo(corpo: Dictionary) -> Array:
@@ -1421,13 +1479,13 @@ func _prop(nome: String, c: Vector2i, raio: float) -> void:
 		_n_caixotes += 1
 		if (def.get("caixotes_quebrados", []) as Array).has(k):
 			return
-		var ob := [Vector2(p.x, p.z), raio]
+		var ob := [Vector2(p.x, p.z), raio, true]
 		obstaculos.append(ob)
 		caixotes.append({"no": _por(ModelosVoxel.obter(nome), p, rot), "pos": Vector3(p.x, 0, p.z), "ob": ob, "k": k})
 		return
 	_por(ModelosVoxel.obter(nome), p, rot)
 	if raio > 0.0:
-		obstaculos.append([Vector2(p.x, p.z), raio])
+		obstaculos.append([Vector2(p.x, p.z), raio, nome in BAIXOS])
 
 
 var _n_caixotes := 0
@@ -1638,6 +1696,10 @@ func _process(delta: float) -> void:
 		var malha: Node3D = no.get_node("Malha")
 		malha.position.y = 0.3 + sin(_t * 2.2 + i) * 0.08
 		malha.rotation.y = _t * 1.4
+		var anel := no.get_node_or_null("Anel") as Node3D
+		if anel:
+			var k := 1.0 + sin(_t * 3.0 + i) * 0.08
+			anel.scale = Vector3(k, 0.15, k)
 	var antes := _fogo_k
 	_fogo_k = move_toward(_fogo_k, 0.0 if fogo_apagado else 1.0, delta * 0.8)
 	for c in _chamas:

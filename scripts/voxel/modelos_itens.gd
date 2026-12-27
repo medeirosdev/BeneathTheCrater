@@ -14,7 +14,7 @@ static var _cache: Dictionary = {}
 
 
 static func malha(item: Dictionary) -> ArrayMesh:
-	var chave := "%s|%s|%d|%s|%d" % [item["base"], item["material"], item["raridade"], item.get("unico", false), item.get("nivel", 0)]
+	var chave := "%s|%s|%d|%s|%d|%s" % [item["base"], item["material"], item["raridade"], item.get("unico", false), item.get("nivel", 0), item.get("sem_corda", false)]
 	if not _cache.has(chave):
 		_cache[chave] = _criar(item)
 	return _cache[chave]
@@ -35,8 +35,14 @@ const EMPUNHADURA := {
 ## pendurada na cintura. A empunhadura cai exatamente no centro da luva.
 static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	mi.mesh = malha(item)
 	var base: String = item["base"]
+	if base == "arco" and na_mao:
+		# na mão a corda é de verdade (o rig puxa só ela até a outra mão)
+		var sem := item.duplicate()
+		sem["sem_corda"] = true
+		mi.mesh = malha(sem)
+	else:
+		mi.mesh = malha(item)
 	if not na_mao:
 		# pendurada na cintura, inclinada para trás
 		mi.rotation = Vector3(-0.35, 0, PI * 0.82)
@@ -50,10 +56,11 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 		parte = "braco_e"
 		# perpendicular ao braço: com o braço esticado para mirar o arco fica
 		# em pé, a barriga curva para a frente e a corda voltada para o rosto
-		mi.basis = Basis(Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0)).scaled(Vector3.ONE * 0.75)
+		mi.basis = Basis(Vector3(0, -1, 0), Vector3(0, 0, 1), Vector3(-1, 0, 0)).scaled(Vector3.ONE * 0.5)
 		var aabb := mi.mesh.get_aabb()
 		var meio := aabb.position + aabb.size * 0.5
 		mi.position = MAO - mi.basis * Vector3(0, meio.y, 0)
+		_montar_corda(rig, mi, aabb)
 	elif base == "besta":
 		# coronha na direção do ombro, arco para a frente (aponta para onde o braço aponta)
 		mi.rotation = Vector3(PI, 0, 0)
@@ -76,6 +83,32 @@ static func prender(rig: RigVoxel, item: Dictionary, na_mao: bool) -> MeshInstan
 		return mi
 	rig.no_parte(parte).add_child(mi)
 	return mi
+
+
+## Corda do arco: dois segmentos das pontas até o ponto de puxar (o rig move).
+static func _montar_corda(rig: RigVoxel, arco: MeshInstance3D, aabb: AABB) -> void:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#e8e0c8")
+	mat.emission_enabled = true
+	mat.emission = Color("#e8e0c8")
+	mat.emission_energy_multiplier = 0.4
+	var caixa := BoxMesh.new()
+	caixa.size = Vector3(0.03, 1.0, 0.03)
+	caixa.material = mat
+	var segs: Array[MeshInstance3D] = []
+	for i in 2:
+		var s := MeshInstance3D.new()
+		s.mesh = caixa
+		arco.add_child(s)
+		segs.append(s)
+	var x := aabb.position.x - 0.0225
+	rig.corda = {
+		"arco": arco, "segs": segs,
+		"a": Vector3(x, aabb.position.y + 0.03, 0.0),
+		"b": Vector3(x, aabb.end.y - 0.03, 0.0),
+		"repouso": Vector3(x, aabb.position.y + aabb.size.y * 0.5, 0.0),
+	}
+	rig.atualizar_corda()
 
 
 ## Escudo no braço esquerdo (de lado, pronto para erguer) ou nas costas
@@ -168,7 +201,7 @@ static func _criar(item: Dictionary) -> ArrayMesh:
 		"picareta": _picareta(v, cor, brilho_mat, rar, r)
 		"cajado": _cajado(v, cor, brilho_mat, rar, r)
 		"maca": _maca(v, cor, brilho_mat, rar, r)
-		"arco": _arco(v, cor, brilho_mat, rar, r)
+		"arco": _arco(v, cor, brilho_mat, rar, r, not item.get("sem_corda", false))
 		"montante": _montante(v, cor, brilho_mat, rar, r)
 		"marreta": _marreta(v, cor, brilho_mat, rar, r)
 		"cimitarra": _cimitarra(v, cor, brilho_mat, rar, r)
@@ -469,7 +502,7 @@ static func _maca(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) ->
 
 
 ## Arco em pé: duas hastes curvas de madeira, punho de couro e a corda.
-static func _arco(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) -> void:
+static func _arco(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int, com_corda := true) -> void:
 	for y in range(0, 31):
 		var t := (y - 15.0) / 15.0
 		var x := int(round(4.0 * (1.0 - t * t)))
@@ -477,7 +510,8 @@ static func _arco(v: VoxelBuilder, cor: Color, bm: float, rar: Color, r: int) ->
 		v.caixa(Vector3i(x, y, -1), Vector3i(x + 1, y, 0), c)
 		if absf(t) > 0.85:
 			v.por(Vector3i(x, y, 0), cor, bm, 0.2)
-		v.por(Vector3i(-1, y, 0), Color("#e8e0c8"), 0.0, 0.6)
+		if com_corda:
+			v.por(Vector3i(-1, y, 0), Color("#e8e0c8"), 0.0, 0.6)
 	_gema(v, Vector3i(4, 15, 1), rar, r)
 	if r >= 3:
 		for y in [5, 25]:

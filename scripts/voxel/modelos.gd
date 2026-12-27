@@ -7,7 +7,7 @@ extends RefCounted
 const S := 0.1
 ## Objetos estáticos. As criaturas ficam em CriaturasVoxel.INFO.
 const NOMES: Array[String] = [
-	"chao_pedra", "parede_pedra", "pilar", "porta_selada", "bau", "caixote",
+	"chao_pedra", "parede_pedra", "pilar", "porta_selada", "bau", "bau_aberto", "caixote",
 	"fogueira", "chama", "tocha", "cristais_gelo", "saco_moedas", "tanque_agua",
 ]
 
@@ -61,6 +61,7 @@ static func criar(nome: String) -> ArrayMesh:
 		"pilar": return pilar()
 		"porta_selada": return porta_selada()
 		"bau": return bau()
+		"bau_aberto": return bau_aberto()
 		"caixote": return caixote()
 		"fogueira": return fogueira()
 		"chama": return chama()
@@ -270,6 +271,33 @@ static func bau() -> ArrayMesh:
 		if p.x == -4 or p.x == 3:
 			v.pintar(p, METAL, 0.0, 0.4)
 	v.caixa(Vector3i(-1, 4, 4), Vector3i(0, 5, 4), OURO, 0.0, 0.3)
+	v.geada(GELO, 0.3, 61)
+	return v.construir()
+
+
+## Baú já aberto: tampa em pé para trás, dentro escuro e vazio.
+static func bau_aberto() -> ArrayMesh:
+	var v := VoxelBuilder.new(S)
+	v.caixa(Vector3i(-5, 0, -3), Vector3i(4, 4, 3), MADEIRA)
+	for x in range(-4, 4):
+		for z in range(-2, 3):
+			for y in range(2, 5):
+				v.tirar(Vector3i(x, y, z))
+			v.pintar(Vector3i(x, 1, z), Color("#1a1410"))
+	for y in [1, 3]:
+		for x in range(-5, 5):
+			v.pintar(Vector3i(x, y, 3), MADEIRA.darkened(0.2))
+			v.pintar(Vector3i(x, y, -3), MADEIRA.darkened(0.2))
+	# tampa aberta (dobradiça atrás), inclinada um pouco para trás
+	for y in range(5, 12):
+		var z0 := -4 - int((y - 5) / 3)
+		for x in range(-5, 5):
+			for dz in 3:
+				v.por(Vector3i(x, y, z0 - dz), MADEIRA_CLARA.darkened(0.25))
+	for p: Vector3i in v.voxels.keys():
+		if p.x == -4 or p.x == 3:
+			v.pintar(p, METAL, 0.0, 0.4)
+	v.caixa(Vector3i(-1, 10, -3), Vector3i(0, 11, -3), OURO, 0.0, 0.3)
 	v.geada(GELO, 0.3, 61)
 	return v.construir()
 

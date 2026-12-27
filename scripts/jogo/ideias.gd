@@ -1385,7 +1385,7 @@ func cair() -> void:
 	carregado_por = 0
 	m._morto = true
 	m._guardando = false
-	m.jogador.tocar(RigVoxel.Estado.MORRER)
+	m.jogador.deitar(true)
 	Som.tocar("jogador_morte", null, 0.0, 1.0, 0.0)
 	m._mostrar_titulo("Caído", "Um companheiro pode te carregar até uma fogueira [E].   [R] desistir")
 

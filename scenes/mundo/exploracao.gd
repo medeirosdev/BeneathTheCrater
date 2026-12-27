@@ -123,6 +123,8 @@ var _voto_cd := 0.0
 var _hud_ajuda: Label
 var _ajuda_t := 25.0
 var _env: Environment
+var _efeitos: EfeitosTela
+var _sonda: ReflectionProbe
 var _efeitos_aquecidos := false
 ## Almas do Abismo: caem dos inimigos e despertam nós da árvore passiva.
 var almas := 0
@@ -388,6 +390,7 @@ func _ready() -> void:
 	_camera.fov = 35.0
 	_camera.far = 120.0
 	add_child(_camera)
+	_efeitos = EfeitosTela.criar(self, _env, _camera)
 	ideias = Ideias.new()
 	ideias.m = self
 	add_child(ideias)
@@ -658,8 +661,7 @@ func _sinalizar_portas() -> void:
 			estado = "selo"
 		elif viz["tipo"] == "acampamento":
 			estado = "fogueira"
-		if estado != "":
-			_marcas_porta.append(MarcaPorta.criar(sala, d, estado))
+		_marcas_porta.append(MarcaPorta.criar(sala, d, estado if estado != "" else "visitada"))
 
 
 func _atualizar_hud_andar() -> void:
@@ -709,7 +711,9 @@ func _checar_secretas(centro: Vector3, alcance: float) -> void:
 			_quebrar_secreta(dir)
 
 
-func _quebrar_secreta(dir: String) -> void:
+func _quebrar_secreta(dir: String, remoto := false) -> void:
+	if coop and not remoto:
+		coop.enviar_secreta(dir)
 	sala.abrir_secreta(dir)
 	var outro: int = sala.def["portas"][dir]
 	if outro >= 0:
@@ -1472,8 +1476,30 @@ func _exit_tree() -> void:
 
 ## Qualidade gráfica (menu de pausa): névoa, SSAO, antisserrilhado, sombras.
 func aplicar_graficos() -> void:
+	EfeitosTela.ajustar_luzes(self)
 	Graficos.aplicar(self, _env)
 	Visual.aplicar(_env)
+	if _efeitos:
+		_efeitos.aplicar_qualidade()
+	_sonda_reflexo()
+
+
+## Reflexo da sala inteira (chão polido, água, metal): uma sonda por sala.
+func _sonda_reflexo() -> void:
+	if is_instance_valid(_sonda):
+		_sonda.queue_free()
+	_sonda = null
+	if sala == null or Graficos.atual() < 2 or OS.get_environment("SEM_SONDA") != "":
+		return
+	_sonda = ReflectionProbe.new()
+	_sonda.size = Vector3(sala.w * 2.0 + 1.0, 6.0, sala.d * 2.0 + 1.0)
+	_sonda.position = Vector3(0, 1.5, 0)
+	_sonda.box_projection = true
+	_sonda.interior = true
+	_sonda.update_mode = ReflectionProbe.UPDATE_ONCE
+	_sonda.intensity = 0.8
+	_sonda.ambient_mode = ReflectionProbe.AMBIENT_DISABLED
+	sala.add_child(_sonda)
 
 
 ## Desenha uma vez cada efeito (escondido sob o chão, durante o título do
@@ -1737,6 +1763,7 @@ func _mover_jogador(delta: float) -> void:
 		var k := clampf(_rolando / DURACAO_ROLAR, 0.0, 1.0)
 		_andar(_rolar_dir * (3.2 + 9.5 * k) * delta)
 		if _rolando <= 0.0:
+			_invulneravel = maxf(_invulneravel, 0.12)
 			# sai do rolamento já correndo (mantém o embalo)
 			_vel = _rolar_dir * VELOCIDADE * (0.8 if dir.length() > 0.1 else 0.2)
 		_checar_portas()
@@ -1844,14 +1871,16 @@ func _superficie() -> String:
 
 func _andar(passo: Vector3) -> void:
 	var p := jogador.position
-	var deslizado := sala.desviar_obstaculos(p + passo, 0.35)
-	if sala.pode_andar(p + passo, 0.35):
+	# no alto do pulo passa por cima de caixote, barril e outros baixos
+	var alto := _altura > 0.3
+	var deslizado := sala.desviar_obstaculos(p + passo, 0.35, alto)
+	if sala.pode_andar(p + passo, 0.35, false, alto):
 		p += passo
-	elif deslizado.distance_to(p) < passo.length() * 1.5 + 0.01 and sala.pode_andar(deslizado, 0.35):
+	elif deslizado.distance_to(p) < passo.length() * 1.5 + 0.01 and sala.pode_andar(deslizado, 0.35, false, alto):
 		p = deslizado
-	elif sala.pode_andar(p + Vector3(passo.x, 0, 0), 0.35):
+	elif sala.pode_andar(p + Vector3(passo.x, 0, 0), 0.35, false, alto):
 		p.x += passo.x
-	elif sala.pode_andar(p + Vector3(0, 0, passo.z), 0.35):
+	elif sala.pode_andar(p + Vector3(0, 0, passo.z), 0.35, false, alto):
 		p.z += passo.z
 	jogador.position = p
 
@@ -1860,6 +1889,13 @@ func _checar_portas() -> void:
 	var saida := sala.saida(jogador.position)
 	if saida != "":
 		_atravessar(saida)
+		# co-op: a névoa segura você no vão até o grupo chegar (nada de vazio)
+		if coop and not _transicao:
+			var porta := sala.pos_porta(saida)
+			var n := sala._normal_porta(saida)
+			var alem := (jogador.position - porta).dot(n)
+			if alem > 0.22:
+				jogador.position -= n * (alem - 0.22)
 
 
 ## Ponto do chão (y = 0) embaixo do mouse.
@@ -2117,6 +2153,8 @@ func _posicionar_camera(delta: float) -> void:
 	var desejada := alvo + _folga_camera + off
 	_camera.position = _camera.position.lerp(desejada, minf(1.0, delta * 6.0))
 	_tremor = maxf(0.0, _tremor - delta * 2.5)
+	if _efeitos and _tremor > 0.5:
+		_efeitos.tranco = maxf(_efeitos.tranco, (_tremor - 0.5) * 0.8)
 	if _tremor > 0.0:
 		_camera.position += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * _tremor * 0.15
 	_camera.look_at(_camera.position - off)
@@ -2493,7 +2531,8 @@ func _atualizar_tiros(delta: float) -> void:
 		var pos := no.global_position + vel * delta
 		no.global_position = pos
 		var chao := Vector3(pos.x, 0, pos.z)
-		if t["vida"] <= 0.0 or not sala.pode_andar(chao, 0.05, true):
+		# flechas voam por cima dos obstáculos baixos
+		if t["vida"] <= 0.0 or not sala.pode_andar(chao, 0.05, true, true):
 			_poeira(chao, 0.4)
 			Som.tocar("projetil_impacto", chao, -12.0, 1.4)
 			no.queue_free()
@@ -2718,7 +2757,8 @@ func _guarda_soltar() -> void:
 func receber_golpe(g: Dictionary) -> String:
 	if _morto or _transicao:
 		return "esquivou"
-	if _invulneravel > 0.0 or (_rolando > 0.05 and _rolando < DURACAO_ROLAR - 0.03):
+	# rolando: invulnerável do começo ao fim (dá para atravessar fogo e espinhos ativos)
+	if _invulneravel > 0.0 or _rolando > 0.0:
 		return "esquivou"
 	var para: Vector3 = g["origem"] - jogador.position
 	para.y = 0.0
@@ -3674,6 +3714,12 @@ func _fisica_pulo(delta: float) -> void:
 		_vel_y = 0.0
 		jogador.no_ar = false
 		Som.tocar("aterrissagem", jogador.position, -6.0)
+		# caiu em cima de um caixote: escorrega para fora dele
+		if not sala.pode_andar(jogador.position, 0.35):
+			var fora := sala.desviar_obstaculos(jogador.position, 0.36)
+			if sala.pode_andar(fora, 0.35):
+				jogador.position.x = fora.x
+				jogador.position.z = fora.z
 		if _mergulho != 0:
 			_mergulho = 0
 			_acao_t = 0.55
@@ -4228,35 +4274,42 @@ func _quebrar_caixotes(area: bool, centro: Vector3, alcance: float, arco: float)
 			continue
 		if not area and dist > 0.6 and frente.dot(para.normalized()) < minf(arco, 0.2):
 			continue
-		var p: Vector3 = cx["pos"]
-		sala.quebrar_caixote(cx)
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = Color("#7a5230")
-		for i in 10:
-			var lasca := MeshInstance3D.new()
-			var b := BoxMesh.new()
-			b.size = Vector3(randf_range(0.08, 0.25), 0.06, randf_range(0.08, 0.3))
-			b.material = mat
-			lasca.mesh = b
-			sala.add_child(lasca)
-			lasca.position = p + Vector3(randf_range(-0.2, 0.2), 0.5, randf_range(-0.2, 0.2))
-			var alvo := lasca.position + Vector3(randf_range(-1.4, 1.4), 0.0, randf_range(-1.4, 1.4))
-			alvo.y = 0.05
-			var tw := lasca.create_tween()
-			tw.tween_property(lasca, "position", alvo + Vector3(0, 0.9, 0), 0.18).set_ease(Tween.EASE_OUT)
-			tw.parallel().tween_property(lasca, "rotation", Vector3(randf() * 6, randf() * 6, randf() * 6), 0.5)
-			tw.tween_property(lasca, "position", alvo, 0.25).set_ease(Tween.EASE_IN)
-			tw.tween_interval(1.5)
-			tw.tween_property(lasca, "scale", Vector3.ZERO, 0.4)
-			tw.tween_callback(lasca.queue_free)
-		_poeira(p + Vector3(0, 0.3, 0), 0.7)
-		Som.tocar("bloqueio", p, -2.0, 0.6)
-		var sorte := randf()
-		if sorte < 0.55:
-			sala.largar_moedas(randi_range(2, 6) + 2 * _numero, p)
-		elif sorte < 0.62:
-			var opcoes := ["bandagem", "facas", "bomba_brasa", "bomba_gelo", "isca", "sinal_grudento"]
-			sala.largar_item(Itens.consumivel(opcoes[randi() % opcoes.size()]), p, 0.5)
+		_quebrar_caixote(cx)
+
+
+## Quebra um caixote (o meu golpe ou, no co-op, o de um amigo).
+func _quebrar_caixote(cx: Dictionary, remoto := false) -> void:
+	if coop and not remoto:
+		coop.enviar_caixote(int(cx["k"]))
+	var p: Vector3 = cx["pos"]
+	sala.quebrar_caixote(cx)
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color("#7a5230")
+	for i in 10:
+		var lasca := MeshInstance3D.new()
+		var b := BoxMesh.new()
+		b.size = Vector3(randf_range(0.08, 0.25), 0.06, randf_range(0.08, 0.3))
+		b.material = mat
+		lasca.mesh = b
+		sala.add_child(lasca)
+		lasca.position = p + Vector3(randf_range(-0.2, 0.2), 0.5, randf_range(-0.2, 0.2))
+		var alvo := lasca.position + Vector3(randf_range(-1.4, 1.4), 0.0, randf_range(-1.4, 1.4))
+		alvo.y = 0.05
+		var tw := lasca.create_tween()
+		tw.tween_property(lasca, "position", alvo + Vector3(0, 0.9, 0), 0.18).set_ease(Tween.EASE_OUT)
+		tw.parallel().tween_property(lasca, "rotation", Vector3(randf() * 6, randf() * 6, randf() * 6), 0.5)
+		tw.tween_property(lasca, "position", alvo, 0.25).set_ease(Tween.EASE_IN)
+		tw.tween_interval(1.5)
+		tw.tween_property(lasca, "scale", Vector3.ZERO, 0.4)
+		tw.tween_callback(lasca.queue_free)
+	_poeira(p + Vector3(0, 0.3, 0), 0.7)
+	Som.tocar("bloqueio", p, -2.0, 0.6)
+	var sorte := randf()
+	if sorte < 0.55:
+		sala.largar_moedas(randi_range(2, 6) + 2 * _numero, p)
+	elif sorte < 0.62:
+		var opcoes := ["bandagem", "facas", "bomba_brasa", "bomba_gelo", "isca", "sinal_grudento"]
+		sala.largar_item(Itens.consumivel(opcoes[randi() % opcoes.size()]), p, 0.5)
 
 
 func _aplicar_golpe(area: bool, centro: Vector3, alcance: float, mult: float, forca_fx: float, postura_mult := 1.0, pesado := false, arco := 0.05) -> bool:
@@ -4832,7 +4885,7 @@ func _item_com_poder(poder: String) -> Dictionary:
 		if bolsa.equipado[slot].get("poder", "") == poder:
 			return bolsa.equipado[slot]
 	for it in bolsa.itens:
-		if it.get("poder", "") == poder:
+		if Bolsa.vai_dentro(it) and it.get("poder", "") == poder:
 			return it
 	return {}
 
@@ -4886,7 +4939,7 @@ func _avisos() -> void:
 				elif Bolsa.vai_dentro(item_perto):
 					texto = ("[E] guardar na mochila (bolsa cheia)" if not bolsa.estoque_cheio() else "Bolsa e mochila cheias  ·  [Tab] largar algo") if bolsa.cheia() else "[E] guardar na bolsa"
 				else:
-					texto = "[E] equipar"
+					texto = ("Bolsa e mochila cheias" if bolsa.cheia() else "[E] guardar na bolsa (mochila cheia)") if bolsa.estoque_cheio() else "[E] guardar na mochila"
 		for ps in sala.paredes_secretas:
 			if _dist_chao(sala.pos_porta(ps["dir"])) < 2.6 and texto == "":
 				texto = "Um vento frio passa pelas rachaduras...  (golpe pesado, arremesso ou golpe carregado)"
@@ -4943,8 +4996,62 @@ func _avisos() -> void:
 		_mouse_mao = mao
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if mao else Input.CURSOR_ARROW)
 	_hud_aviso.text = texto
+	_painel_colega()
 	if not _inv_aberto and not _loja_aberta:
+		if item_perto.is_empty():
+			item_perto = _item_sob_mouse()
 		_mostrar_cartao(item_perto)
+
+
+var _rotulo_colega: RichTextLabel
+
+
+## Co-op: mouse em cima do amigo mostra o equipamento dele.
+func _painel_colega() -> void:
+	var id := 0
+	if coop and not _inv_aberto and not _loja_aberta and not _auto:
+		id = coop.colega_sob_mouse(_ponto_mouse())
+	if id == 0:
+		if _rotulo_colega:
+			_rotulo_colega.visible = false
+		return
+	if _rotulo_colega == null:
+		var camada := CanvasLayer.new()
+		camada.layer = 5
+		add_child(camada)
+		_rotulo_colega = RichTextLabel.new()
+		_rotulo_colega.bbcode_enabled = true
+		_rotulo_colega.fit_content = true
+		_rotulo_colega.scroll_active = false
+		_rotulo_colega.custom_minimum_size = Vector2(360, 0)
+		_rotulo_colega.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_rotulo_colega.add_theme_font_size_override("normal_font_size", 16)
+		_rotulo_colega.add_theme_font_size_override("bold_font_size", 18)
+		var fundo := StyleBoxFlat.new()
+		fundo.bg_color = Color(0.03, 0.035, 0.05, 0.9)
+		fundo.set_corner_radius_all(5)
+		fundo.set_content_margin_all(12)
+		_rotulo_colega.add_theme_stylebox_override("normal", fundo)
+		camada.add_child(_rotulo_colega)
+	_rotulo_colega.text = coop.texto_equipamento(id)
+	_rotulo_colega.position = get_viewport().get_mouse_position() + Vector2(24, 16)
+	_rotulo_colega.visible = true
+
+
+## Item no chão embaixo do ponteiro (mostra o cartão dele de qualquer distância).
+func _item_sob_mouse() -> Dictionary:
+	if _auto or _acao_teste != "" or _morto or _transicao:
+		return {}
+	var p := _ponto_mouse()
+	var melhor := 0.75
+	var achado: Dictionary = {}
+	for entrada in sala.itens_chao:
+		var q: Vector3 = entrada["pos"]
+		var d := Vector2(p.x - q.x, p.z - q.z).length()
+		if d < melhor:
+			melhor = d
+			achado = entrada["item"]
+	return achado
 
 
 ## O ponteiro está em cima da coisa com que dá para interagir agora?
@@ -4989,7 +5096,8 @@ func _pegar(entrada: Dictionary) -> void:
 		_dica("cinto", "A barra de baixo usa as teclas 1 a 6. No inventário, passe o mouse num item e aperte o número para pôr ali.")
 		return
 	_voar_item(item, origem_voo)
-	if Itens.categoria(item) == "arma" and (mao.is_empty() or (mao["material"] == "ferro_velho" and mao["raridade"] == 0)):
+	# só equipa sozinho se a mão estiver vazia; o resto vai para o inventário
+	if Itens.categoria(item) == "arma" and mao.is_empty():
 		sala.pegar_item(entrada)
 		bolsa.equipado["bolso"] = item
 		if not mao.is_empty():
@@ -5019,21 +5127,20 @@ func _pegar(entrada: Dictionary) -> void:
 		sala.pegar_item(entrada)
 		Som.tocar("item_pegar", jogador.position, -4.0)
 	else:
+		# equipamento (chapéu, amuleto, bolsa, escudo) vai para a mochila;
+		# equipa pelo inventário (Tab: arraste ou botão direito)
+		if bolsa.guardar_estoque(item):
+			_avisar_item("%s na mochila  ·  [Tab] para equipar ou vender depois" % item["nome"])
+		elif not bolsa.cheia():
+			bolsa.itens.append(item)
+			_avisar_item("Mochila cheia: %s foi para a bolsa" % item["nome"])
+		else:
+			_avisar_item("Bolsa e mochila cheias")
+			Som.ui("nao")
+			return
 		sala.pegar_item(entrada)
-		var troca := bolsa.equipar(item)
-		var antigo: Dictionary = troca["antigo"]
-		var guardou := false
-		if not antigo.is_empty() and not (antigo["base"] == "saco_lona" and antigo["raridade"] == 0):
-			guardou = bolsa.guardar_estoque(antigo)
-			if not guardou:
-				antigo["largado"] = true
-				sala.largar_item(antigo, jogador.position, 0.9)
-		for sobra: Dictionary in troca["sobra"]:
-			if not bolsa.guardar_estoque(sobra):
-				sobra["largado"] = true
-				sala.largar_item(sobra, jogador.position, 1.0)
-		Som.tocar("equipar", jogador.position, -3.0)
-		_avisar_item("Equipado: %s%s" % [item["nome"], "  ·  o antigo foi para a mochila" if guardou else ""])
+		Som.tocar("item_pegar", jogador.position, -4.0)
+		_dica("equipar_inv", "Itens vão para a mochila. No inventário [Tab], arraste para o espaço de equipar ou clique com o botão direito.")
 	if _auto:
 		print("[bot] pegou %s (%s) -> %s" % [item["nome"], Itens.RARIDADES[item["raridade"]]["nome"], bolsa.descricao_golpe()])
 	var cor_el := bolsa.elementos()
@@ -5239,7 +5346,8 @@ var _fala_loja := ""
 func _abrir_loja() -> void:
 	_loja_aberta = true
 	_painel.marca_de = Callable()
-	_painel.tam_slot = PainelItens.TAM_SLOT
+	_painel.arrastavel = false
+	_painel.tam_slot = 66
 	_ancorar(_painel, Control.PRESET_TOP_LEFT, 40, 128, 680, 138)
 	_painel.visible = true
 	_posicionar_cartao(true)
@@ -5270,10 +5378,14 @@ func _desenhar_loja(fala := "") -> void:
 	var precos_v: Array = []
 	for it in bolsa.itens:
 		precos_v.append([_preco_venda(it), true])
+	var precos_m: Array = []
+	for it in bolsa.estoque:
+		precos_m.append([_preco_venda(it), true])
 	var sub := "[i][color=#9aa3b2]\"%s\"[/color][/i]\n[color=#ffd36b]◆ %d moedas[/color]" % [_fala_loja, moedas]
 	_painel.montar("Mercador", sub, [
 		{"titulo": "À VENDA  ·  clique (ou E) para comprar", "itens": loja, "precos": precos_c, "colunas": 5},
 		{"titulo": "SUA BOLSA  ·  clique (ou E) para vender por 35%", "itens": bolsa.itens.duplicate(), "precos": precos_v, "colunas": 6, "vagas": bolsa.capacidade()},
+		{"titulo": "SUA MOCHILA  ·  clique (ou E) para vender", "itens": bolsa.estoque.duplicate(), "precos": precos_m, "colunas": 6},
 	], "[color=#7d8696]Setas ou mouse escolhem · E/clique negocia · Esc sai[/color]")
 	_mostrar_cartao(_painel.item_selecionado(), "comprar" if _painel.sel_secao == 0 else "vender")
 
@@ -5282,7 +5394,7 @@ func _negociar() -> void:
 	var it := _painel.item_selecionado()
 	if it.is_empty():
 		return
-	if _painel.sel_secao == 1:
+	if _painel.sel_secao >= 1:
 		bolsa.remover(it)
 		moedas += _preco_venda(it)
 		Som.tocar("moeda", null, -4.0)
@@ -5330,6 +5442,7 @@ func _alternar_inventario() -> void:
 	_inv_aberto = not _inv_aberto and not _morto
 	_painel.visible = _inv_aberto
 	_retrato_inv.visible = _inv_aberto and not _sentado
+	_painel.arrastavel = _inv_aberto and not _sentado
 	if _inv_aberto:
 		_painel.tam_slot = 70
 		_painel.marca_de = func(it: Dictionary) -> String:
@@ -5370,14 +5483,14 @@ func _desenhar_inventario() -> void:
 		_desenhar_fogueira()
 		return
 	rodape = "[color=#e9dfc8]%s[/color]\n" % bolsa.descricao_golpe()
-	rodape += "[color=#7d8696]Mouse/setas escolhem · E usar/equipar · 1-6 pôr no atalho · T bolsa⇄mochila · O organizar · Q pôr na mão · X largar · Tab fecha[/color]"
+	rodape += "[color=#7d8696]Arraste com o mouse entre bolsa, mochila e equipamento (solte fora para largar) · botão direito ou E usa/equipa · 1-6 atalho · O organizar · Tab fecha[/color]"
 	var titulo_dentro := "DENTRO DA BOLSA  %d/%d  ·  entra no golpe" % [bolsa.itens.size(), bolsa.capacidade()]
 	if bolsa.itens.is_empty():
 		titulo_dentro = "DENTRO DA BOLSA  0/%d  ·  vazia: o golpe é só peso" % bolsa.capacidade()
 	_painel.montar("Inventário", "", [
 		{"titulo": "EQUIPADO", "itens": equip, "rotulos": rotulos, "colunas": 5},
 		{"titulo": titulo_dentro, "itens": dentro, "colunas": 7, "vagas": bolsa.capacidade()},
-		{"titulo": "MOCHILA  %d/%d  ·  reserva (gemas, armas e equipamentos extras)" % [bolsa.estoque.size(), Bolsa.ESTOQUE], "itens": bolsa.estoque.duplicate(), "colunas": 7, "vagas": Bolsa.ESTOQUE},
+		{"titulo": "MOCHILA  %d/%d  ·  reserva (o que for vender, gemas, extras)" % [bolsa.estoque.size(), Bolsa.ESTOQUE], "itens": bolsa.estoque.duplicate(), "colunas": 7, "vagas": Bolsa.ESTOQUE},
 	], rodape)
 	var stats := "[color=#9aa3b2]vida [color=#f3e9d2]%d[/color] · defesa [color=#f3e9d2]%d[/color] · luz [color=#f3e9d2]%d[/color]\ncrítico [color=#f3e9d2]%d%%[/color] · alcance [color=#f3e9d2]%.1f[/color] · almas [color=#c9a0ff]%d[/color][/color]" % [
 		_vida_max(), int(bolsa.stat("defesa")), int(bolsa.stat("luz")), roundi(bolsa.stat("critico") * 100.0), 2.0 + bolsa.stat("alcance"), almas]
@@ -5434,6 +5547,110 @@ func _usar_selecionado() -> void:
 			return
 	_atualizar_bolsa()
 	_desenhar_inventario()
+
+
+## Arrastar com o mouse: seções 0 = equipado, 1 = bolsa, 2 = mochila.
+func _arrastar_inv(ds: int, di: int, ps: int, pi: int) -> void:
+	if not _inv_aberto or _sentado or _loja_aberta:
+		return
+	var de_itens: Array = _painel.secoes[ds].get("itens", [])
+	if di >= de_itens.size() or (de_itens[di] as Dictionary).is_empty():
+		return
+	var it: Dictionary = de_itens[di]
+	var msg := ""
+	if ds == 0 and ps == 0:
+		return
+	elif ds != 0 and ps != 0:
+		msg = _mover_entre(it, ds, ps, pi)
+	elif ps == 0:
+		msg = _equipar_de(it, ds, SLOTS[pi])
+	else:
+		msg = _desequipar_para(SLOTS[di], ps, pi)
+	if msg != "":
+		_avisar_item(msg)
+		Som.ui("nao")
+	else:
+		Som.ui("mover")
+	_atualizar_bolsa()
+	_desenhar_inventario()
+	if msg == "":
+		_painel.selecionar(ps, pi)
+
+
+func _lista_inv(s: int) -> Array[Dictionary]:
+	return bolsa.itens if s == 1 else bolsa.estoque
+
+
+func _cabe_inv(s: int) -> bool:
+	return not bolsa.cheia() if s == 1 else not bolsa.estoque_cheio()
+
+
+func _mover_entre(it: Dictionary, ds: int, ps: int, pi: int) -> String:
+	var de := _lista_inv(ds)
+	var para := _lista_inv(ps)
+	if ds == ps:
+		var alvo := mini(pi, para.size() - 1)
+		de.erase(it)
+		de.insert(alvo, it)
+		return ""
+	if _cabe_inv(ps):
+		de.erase(it)
+		para.insert(mini(pi, para.size()), it)
+		return ""
+	if pi < para.size():
+		# cheio: troca de lugar com o item de lá
+		var outro: Dictionary = para[pi]
+		var i_de := de.find(it)
+		de[i_de] = outro
+		para[pi] = it
+		return ""
+	return "A bolsa está cheia" if ps == 1 else "A mochila está cheia"
+
+
+func _slot_do_item(it: Dictionary) -> String:
+	var cat := Itens.categoria(it)
+	return "bolso" if cat == "arma" else cat
+
+
+func _equipar_de(it: Dictionary, ds: int, slot: String) -> String:
+	if _slot_do_item(it) != slot:
+		return "Isso não vai nesse espaço (%s)" % NOMES_SLOT[slot]
+	var de := _lista_inv(ds)
+	var pos := de.find(it)
+	de.erase(it)
+	var antigo: Dictionary = bolsa.equipado[slot]
+	var sobras: Array[Dictionary] = []
+	if slot == "bolso":
+		bolsa.equipado["bolso"] = it
+		arma_ativa = true
+	else:
+		var troca := bolsa.equipar(it)
+		sobras = troca["sobra"]
+	if not antigo.is_empty() and not (antigo["base"] == "saco_lona" and antigo["raridade"] == 0):
+		de.insert(clampi(pos, 0, de.size()), antigo)
+	for s: Dictionary in sobras:
+		if not bolsa.guardar_estoque(s):
+			s["largado"] = true
+			sala.largar_item(s, jogador.position, 1.0)
+	Som.tocar("equipar", jogador.position, -3.0)
+	return ""
+
+
+func _desequipar_para(slot: String, ps: int, pi: int) -> String:
+	var it: Dictionary = bolsa.equipado[slot]
+	if slot == "bolsa":
+		return "Sem bolsa não dá para lutar: arraste outra bolsa para cá"
+	var para := _lista_inv(ps)
+	if _cabe_inv(ps):
+		para.insert(mini(pi, para.size()), it)
+		bolsa.equipado[slot] = {}
+		return ""
+	if pi < para.size() and _slot_do_item(para[pi]) == slot:
+		var outro: Dictionary = para[pi]
+		para[pi] = it
+		bolsa.equipado[slot] = outro
+		return ""
+	return "A bolsa está cheia" if ps == 1 else "A mochila está cheia"
 
 
 func _transferir_selecionado() -> void:
@@ -5775,6 +5992,115 @@ func _explosao(ponto: Vector3, elementos: Array, forca: float) -> void:
 	var tw := luz.create_tween()
 	tw.tween_property(luz, "light_energy", 0.0, 0.4)
 	tw.tween_callback(luz.queue_free)
+	if Graficos.atual() >= 1 and forca >= 0.35:
+		_detalhe_explosao(ponto, cor, forca)
+
+
+static var _tex_fumaca: GradientTexture2D
+
+
+## Camada extra das explosões: faíscas esticadas pela velocidade, fumaça
+## macia subindo e um anel de choque no chão.
+func _detalhe_explosao(ponto: Vector3, cor: Color, forca: float) -> void:
+	var raiz := Node3D.new()
+	raiz.position = ponto
+	sala.add_child(raiz)
+	var faisca := CPUParticles3D.new()
+	var risco := BoxMesh.new()
+	risco.size = Vector3(0.018, 0.16, 0.018)
+	var mf := StandardMaterial3D.new()
+	mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mf.vertex_color_use_as_albedo = true
+	mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mf.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	risco.material = mf
+	faisca.mesh = risco
+	faisca.amount = int(14 + 16 * forca)
+	faisca.one_shot = true
+	faisca.explosiveness = 1.0
+	faisca.lifetime = 0.55
+	faisca.particle_flag_align_y = true
+	faisca.direction = Vector3.UP
+	faisca.spread = 80.0
+	faisca.initial_velocity_min = 3.0
+	faisca.initial_velocity_max = 6.5 + 2.0 * forca
+	faisca.gravity = Vector3(0, -11.0, 0)
+	faisca.damping_min = 1.0
+	faisca.damping_max = 3.0
+	faisca.scale_amount_min = 0.6
+	faisca.scale_amount_max = 1.4
+	var rampa := Gradient.new()
+	rampa.set_color(0, Color(1, 1, 0.92, 1))
+	rampa.add_point(0.3, Color(cor.r * 1.6, cor.g * 1.6, cor.b * 1.6, 1))
+	rampa.set_color(rampa.get_point_count() - 1, Color(cor.r, cor.g, cor.b, 0))
+	faisca.color_ramp = rampa
+	faisca.emitting = true
+	raiz.add_child(faisca)
+	if _tex_fumaca == null:
+		var g := Gradient.new()
+		g.set_color(0, Color(1, 1, 1, 1))
+		g.set_color(1, Color(1, 1, 1, 0))
+		_tex_fumaca = GradientTexture2D.new()
+		_tex_fumaca.gradient = g
+		_tex_fumaca.fill = GradientTexture2D.FILL_RADIAL
+		_tex_fumaca.fill_from = Vector2(0.5, 0.5)
+		_tex_fumaca.fill_to = Vector2(0.5, 0.0)
+	var fumaca := CPUParticles3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.7, 0.7)
+	var mfu := StandardMaterial3D.new()
+	mfu.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mfu.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mfu.vertex_color_use_as_albedo = true
+	mfu.albedo_texture = _tex_fumaca
+	quad.material = mfu
+	fumaca.mesh = quad
+	fumaca.amount = int(6 + 6 * forca)
+	fumaca.one_shot = true
+	fumaca.explosiveness = 0.85
+	fumaca.lifetime = 1.3
+	fumaca.direction = Vector3.UP
+	fumaca.spread = 60.0
+	fumaca.initial_velocity_min = 0.4
+	fumaca.initial_velocity_max = 1.4
+	fumaca.gravity = Vector3(0, 0.6, 0)
+	fumaca.damping_min = 1.0
+	fumaca.damping_max = 2.0
+	fumaca.scale_amount_min = 0.6 * forca + 0.4
+	fumaca.scale_amount_max = 1.4 * forca + 0.6
+	var curva := Curve.new()
+	curva.add_point(Vector2(0, 0.5))
+	curva.add_point(Vector2(1, 1.8))
+	fumaca.scale_amount_curve = curva
+	var rf := Gradient.new()
+	rf.set_color(0, Color(cor.r * 0.5 + 0.2, cor.g * 0.5 + 0.2, cor.b * 0.5 + 0.2, 0.0))
+	rf.add_point(0.15, Color(0.32, 0.3, 0.3, 0.45))
+	rf.set_color(rf.get_point_count() - 1, Color(0.18, 0.18, 0.2, 0.0))
+	fumaca.color_ramp = rf
+	fumaca.emitting = true
+	raiz.add_child(fumaca)
+	var anel := MeshInstance3D.new()
+	var tor := TorusMesh.new()
+	tor.inner_radius = 0.42
+	tor.outer_radius = 0.5
+	tor.rings = 32
+	tor.ring_segments = 4
+	var ma := StandardMaterial3D.new()
+	ma.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ma.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ma.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	ma.albedo_color = Color(cor.r, cor.g, cor.b, 0.8)
+	tor.material = ma
+	anel.mesh = tor
+	anel.position = Vector3(0, 0.25 - ponto.y, 0)
+	anel.scale = Vector3(0.4, 0.1, 0.4)
+	raiz.add_child(anel)
+	var ta := anel.create_tween()
+	ta.tween_property(anel, "scale", Vector3(2.4 * forca + 0.6, 0.1, 2.4 * forca + 0.6), 0.35).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	ta.parallel().tween_property(ma, "albedo_color:a", 0.0, 0.35)
+	var tr := raiz.create_tween()
+	tr.tween_interval(1.6)
+	tr.tween_callback(raiz.queue_free)
 
 
 func _mostrar_titulo(titulo: String, descricao: String) -> void:
@@ -5904,6 +6230,18 @@ func _criar_hud() -> void:
 		if _loja_aberta:
 			rot = "comprar" if _painel.sel_secao == 0 else "vender"
 		_mostrar_cartao(_painel.item_selecionado(), rot))
+	_painel.arrastado.connect(_arrastar_inv)
+	_painel.arrastado_fora.connect(func(sec: int, i: int):
+		if _inv_aberto and not _sentado and not _loja_aberta:
+			_painel.selecionar(sec, i)
+			_largar_selecionado())
+	_painel.usar.connect(func(_sec: int, _i: int):
+		if _loja_aberta:
+			_negociar()
+		elif _sentado:
+			_fundir_selecionada()
+		elif _inv_aberto:
+			_usar_selecionado())
 	_painel.escolhido.connect(func(_sec: int, _i: int):
 		if _loja_aberta:
 			_negociar()

@@ -11,7 +11,7 @@ extends Node
 ##   - o saque é de cada um: baús, itens e almas são separados por jogador.
 
 const TAXA_ESTADO := 1.0 / 20.0
-const TAXA_INIMIGOS := 1.0 / 15.0
+const TAXA_INIMIGOS := 1.0 / 20.0
 ## Mais gente, mais vida nos inimigos.
 const VIDA_POR_JOGADOR := 0.6
 
@@ -124,7 +124,12 @@ func _enviar_estado() -> void:
 	var extra := PackedFloat32Array([j.carga, j.cadencia, j.corrida, m.vida, m._vida_max(), m._vel.x, m._vel.z])
 	_enviar(&"_estado", [_sala_id(), j.position, j.rotation.y, flags, extra])
 	# equipamento visível (arma, escudo): só quando muda
-	var visual := {"arma": j.arma, "duas": j.duas_maos, "bolso": m._arma(), "escudo": m._escudo(), "usando": m._usando_arma(), "escudo_braco": m._escudo_ativo()}
+	var armas_bolsa: Array = []
+	for it: Dictionary in m.bolsa.itens:
+		if Itens.categoria(it) == "arma" and armas_bolsa.size() < 6:
+			armas_bolsa.append(it)
+	var visual := {"arma": j.arma, "duas": j.duas_maos, "bolso": m._arma(), "escudo": m._escudo(), "usando": m._usando_arma(), "escudo_braco": m._escudo_ativo(),
+		"capacete": m.bolsa.equipado["capacete"], "amuleto": m.bolsa.equipado["amuleto"], "bolsa_eq": m.bolsa.equipado["bolsa"], "armas_bolsa": armas_bolsa}
 	var chave := str(visual)
 	if chave != _visual_enviado:
 		_visual_enviado = chave
@@ -151,7 +156,7 @@ func _estado(sala_id: int, pos: Vector3, rot: float, flags: int, extra: PackedFl
 	rig.carga = extra[0]
 	rig.cadencia = extra[1]
 	rig.corrida = extra[2]
-	if rig.morto and not a["morto"]:
+	if (rig.morto or rig.deitado) and not a["morto"]:
 		rig.reviver()
 
 
@@ -173,6 +178,68 @@ func _visual(v: Dictionary) -> void:
 	var esc: Dictionary = v.get("escudo", {})
 	if not esc.is_empty() and Itens.BASES.has(esc.get("base", "")):
 		a["equip"].append(ModelosItens.prender_escudo(rig, esc, v.get("escudo_braco", false)))
+	# o resto do que o amigo usa também aparece nele
+	var cap: Dictionary = v.get("capacete", {})
+	if not cap.is_empty() and Itens.BASES.has(cap.get("base", "")) and rig.no_parte("cabeca"):
+		var mi := MeshInstance3D.new()
+		mi.mesh = ModelosItens.malha(cap)
+		mi.scale = Vector3.ONE * 0.78
+		mi.position = Vector3(0, -0.06, 0.48) if cap["base"] == "mascara_visor" else Vector3(0, 0.3, 0.0)
+		rig.no_parte("cabeca").add_child(mi)
+		a["equip"].append(mi)
+	var amu: Dictionary = v.get("amuleto", {})
+	if not amu.is_empty() and Itens.BASES.has(amu.get("base", "")) and rig.no_parte("tronco"):
+		var mi := MeshInstance3D.new()
+		mi.mesh = ModelosItens.malha(amu)
+		mi.scale = Vector3.ONE * 0.3
+		mi.position = Vector3(0, 0.05, 0.24)
+		rig.no_parte("tronco").add_child(mi)
+		a["equip"].append(mi)
+	var armas: Array = v.get("armas_bolsa", [])
+	if rig.no_parte("bolsa"):
+		for i in armas.size():
+			var it: Dictionary = armas[i]
+			if not Itens.BASES.has(it.get("base", "")):
+				continue
+			var mi := MeshInstance3D.new()
+			mi.mesh = ModelosItens.malha(it)
+			var leque := (i - (armas.size() - 1) * 0.5) * 0.45
+			mi.position = Vector3(0, -0.25, -0.3) + Vector3(leque * 0.35, -0.05, -0.05)
+			mi.rotation = Vector3(-0.55, 0, -leque)
+			mi.scale = Vector3.ONE * 0.85
+			rig.no_parte("bolsa").add_child(mi)
+			a["equip"].append(mi)
+
+
+## Amigo embaixo do ponteiro (id, ou 0): mostra o que ele tem equipado.
+func colega_sob_mouse(ponto: Vector3) -> int:
+	for id in avatares:
+		var a: Dictionary = avatares[id]
+		if a["sala"] != _sala_id():
+			continue
+		var p: Vector3 = (a["rig"] as Node3D).position
+		if Vector2(p.x - ponto.x, p.z - ponto.z).length() < 0.8:
+			return id
+	return 0
+
+
+func texto_equipamento(id: int) -> String:
+	var a: Dictionary = avatares.get(id, {})
+	var v: Dictionary = a.get("visual", {})
+	var linhas: Array[String] = ["[b]%s[/b]  [color=#9aa3b2]vida %d/%d[/color]" % [Rede.jogadores.get(id, {}).get("nome", "Companheiro"), int(a.get("vida", 0)), int(a.get("vida_max", 0))]]
+	for par: Array in [["Mão", "bolso"], ["Escudo", "escudo"], ["Cabeça", "capacete"], ["Pescoço", "amuleto"], ["Bolsa", "bolsa_eq"]]:
+		var it: Dictionary = v.get(par[1], {})
+		if it.is_empty():
+			linhas.append("[color=#6a7080]%s: —[/color]" % par[0])
+		else:
+			linhas.append("[color=#9aa3b2]%s:[/color] [color=#%s]%s[/color]" % [par[0], Itens.cor_raridade(int(it.get("raridade", 0))).to_html(false), it.get("nome", "?")])
+	var armas: Array = v.get("armas_bolsa", [])
+	if not armas.is_empty():
+		var nomes: Array[String] = []
+		for it: Dictionary in armas:
+			nomes.append("[color=#%s]%s[/color]" % [Itens.cor_raridade(int(it.get("raridade", 0))).to_html(false), it.get("nome", "?")])
+		linhas.append("[color=#9aa3b2]Na bolsa:[/color] " + ", ".join(nomes))
+	return "\n".join(linhas)
 
 
 @rpc("any_peer", "reliable")
@@ -242,8 +309,8 @@ func _mover_avatares(delta: float) -> void:
 		else:
 			rig.position = rig.position.lerp(alvo, minf(1.0, delta * 14.0))
 		rig.rotation.y = lerp_angle(rig.rotation.y, a["rot"], minf(1.0, delta * 14.0))
-		if a["morto"] and not rig.morto:
-			rig.tocar(RigVoxel.Estado.MORRER)
+		# caído: o corpo fica no chão, visível, para carregar até a fogueira
+		rig.deitar(a["morto"])
 
 
 func _ao_sair(id: int) -> void:
@@ -600,7 +667,10 @@ func _votos(contagem: Dictionary, de_pe: int) -> void:
 	for d in contagem:
 		total += int(contagem[d])
 	if total > 0 and total < de_pe:
-		m._avisar_item("Seu grupo está esperando na porta das brasas  ·  %d de %d" % [total, de_pe])
+		if m.sala and m.sala.saida(m.jogador.position) != "":
+			m._avisar_item("Esperando o grupo na porta  ·  %d de %d" % [total, de_pe])
+		else:
+			m._avisar_item("Seu grupo está esperando na porta das brasas  ·  %d de %d" % [total, de_pe])
 
 
 ## Brasas na porta mais votada (sinal no mundo, sem texto).
@@ -947,7 +1017,17 @@ func _inimigos(sala_id: int, dados: PackedFloat32Array) -> void:
 		var e: Dictionary = _por_nid.get(nid, {})
 		if not e.is_empty():
 			var rig: RigVoxel = e["rig"]
-			e["_rede_pos"] = Vector3(dados[i + 1], dados[i + 2], dados[i + 3])
+			var nova := Vector3(dados[i + 1], dados[i + 2], dados[i + 3])
+			# velocidade estimada entre pacotes: prevê o caminho até o próximo
+			if e.has("_rede_pos"):
+				var dt := maxf(0.02, m._tempo - float(e.get("_rede_t", m._tempo - TAXA_INIMIGOS)))
+				var v: Vector3 = (nova - (e["_rede_pos"] as Vector3)) / dt
+				v.y = 0.0
+				if v.length() > 12.0:
+					v = Vector3.ZERO
+				e["_rede_vel"] = (e.get("_rede_vel", Vector3.ZERO) as Vector3).lerp(v, 0.6)
+			e["_rede_t"] = m._tempo
+			e["_rede_pos"] = nova
 			e["_rede_rot"] = dados[i + 4]
 			e["hp"] = int(dados[i + 5])
 			e["hp_max"] = int(dados[i + 6])
@@ -980,11 +1060,16 @@ func _mover_copias(delta: float) -> void:
 		if not e.has("_rede_pos"):
 			continue
 		var rig: RigVoxel = e["rig"]
-		var alvo: Vector3 = e["_rede_pos"]
-		if rig.position.distance_to(alvo) > 4.0:
+		# posição do anfitrião + um pouco da velocidade (pacote atrasado ou perdido
+		# não faz o bicho parar e depois pular)
+		var atraso := clampf(m._tempo - float(e.get("_rede_t", m._tempo)), 0.0, 0.2)
+		var alvo: Vector3 = (e["_rede_pos"] as Vector3) + (e.get("_rede_vel", Vector3.ZERO) as Vector3) * atraso
+		var dist := rig.position.distance_to(alvo)
+		if dist > 6.0:
 			rig.position = alvo
 		else:
-			rig.position = rig.position.lerp(alvo, minf(1.0, delta * 12.0))
+			# longe: alcança mais rápido, mas sempre deslizando
+			rig.position = rig.position.lerp(alvo, minf(1.0, delta * (10.0 + dist * 6.0)))
 		rig.rotation.y = lerp_angle(rig.rotation.y, e["_rede_rot"], minf(1.0, delta * 12.0))
 
 
@@ -1067,6 +1152,56 @@ func _projetil_vel(sala_id: int, rid: int, pos: Vector3, vel: Vector3) -> void:
 		(p["no"] as Node3D).global_position = pos
 		if vel.length() > 0.1:
 			(p["no"] as Node3D).rotation.y = atan2(vel.x, vel.z)
+
+
+## Parede secreta quebrada: abre para todo mundo (na sala ou no mapa do andar).
+func enviar_secreta(dir: String) -> void:
+	_enviar(&"_secreta", [_sala_id(), dir])
+
+
+@rpc("any_peer", "reliable")
+func _secreta(sala_id: int, dir: String) -> void:
+	if m.sala and sala_id == _sala_id():
+		for ps: Dictionary in m.sala.paredes_secretas:
+			if ps["dir"] == dir:
+				m._quebrar_secreta(dir, true)
+				return
+		return
+	var salas: Array = m.andar.get("salas", [])
+	if sala_id < 0 or sala_id >= salas.size():
+		return
+	var sd: Dictionary = salas[sala_id]
+	if not sd.has("secretas_abertas"):
+		sd["secretas_abertas"] = {}
+	sd["secretas_abertas"][dir] = true
+	var outro: int = sd["portas"].get(dir, -1)
+	if outro >= 0 and outro < salas.size():
+		var od: Dictionary = salas[outro]
+		if not od.has("secretas_abertas"):
+			od["secretas_abertas"] = {}
+		od["secretas_abertas"][GeradorAndar.OPOSTA[dir]] = true
+
+
+## Caixote quebrado: quebra para todos (cada um sorteia o próprio saque).
+func enviar_caixote(k: int) -> void:
+	_enviar(&"_caixote", [_sala_id(), k])
+
+
+@rpc("any_peer", "reliable")
+func _caixote(sala_id: int, k: int) -> void:
+	if m.sala and sala_id == _sala_id():
+		for cx: Dictionary in m.sala.caixotes:
+			if int(cx["k"]) == k:
+				m._quebrar_caixote(cx, true)
+				return
+		return
+	var salas: Array = m.andar.get("salas", [])
+	if sala_id >= 0 and sala_id < salas.size():
+		var sd: Dictionary = salas[sala_id]
+		if not sd.has("caixotes_quebrados"):
+			sd["caixotes_quebrados"] = []
+		if not (sd["caixotes_quebrados"] as Array).has(k):
+			sd["caixotes_quebrados"].append(k)
 
 
 func enviar_fx_var(nome: String, d: Dictionary) -> void:

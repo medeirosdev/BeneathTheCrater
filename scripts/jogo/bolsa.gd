@@ -128,8 +128,8 @@ func transferir(item: Dictionary) -> String:
 		estoque.append(item)
 		return ""
 	if estoque.has(item):
-		if not vai_dentro(item):
-			return "Só armas e essências entram na bolsa"
+		if Itens.categoria(item) == "consumivel":
+			return "Consumíveis vão no cinto"
 		if cheia():
 			return "A bolsa está cheia"
 		estoque.erase(item)
@@ -204,7 +204,9 @@ func tirar_do_bolso() -> bool:
 func stat(nome: String) -> float:
 	var total: float = passivas.get(nome, 0.0)
 	for it in itens:
-		total += it["stats"].get(nome, 0.0)
+		# equipamento guardado na bolsa (para vender) não soma
+		if vai_dentro(it):
+			total += it["stats"].get(nome, 0.0)
 	for slot: String in equipado:
 		var it: Dictionary = equipado[slot]
 		if slot != "bolso" and not it.is_empty():
@@ -217,7 +219,7 @@ func tem_poder(poder: String) -> bool:
 		if equipado[slot].get("poder", "") == poder:
 			return true
 	for it in itens:
-		if it.get("poder", "") == poder:
+		if vai_dentro(it) and it.get("poder", "") == poder:
 			return true
 	return false
 
@@ -254,7 +256,8 @@ func combos() -> Array[String]:
 func dano() -> int:
 	var danos: Array[float] = []
 	for it in itens:
-		danos.append(it["stats"].get("dano", 0.0))
+		if vai_dentro(it):
+			danos.append(it["stats"].get("dano", 0.0))
 	danos.sort()
 	danos.reverse()
 	var total := 1.0

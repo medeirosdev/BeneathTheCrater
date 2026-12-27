@@ -265,6 +265,14 @@ func _queda(onde: Vector3, elemento: String, dano_base: int) -> void:
 	var raio := 0.9
 	var marca_ref: WeakRef = weakref(m.ia._marca_chao(onde, raio, 1.1, true))
 	var sala_id: int = m.sala.def["id"]
+	var pedra := _estalactite(elemento)
+	m.sala.add_child(pedra)
+	pedra.position = onde + Vector3(0, 11.0, 0)
+	pedra.rotation.y = _rng.randf() * TAU
+	var tw := pedra.create_tween()
+	tw.tween_interval(0.35)
+	tw.tween_property(pedra, "position:y", 1.0, 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	tw.tween_callback(pedra.queue_free)
 	get_tree().create_timer(1.1).timeout.connect(func():
 		var marca := marca_ref.get_ref() as Node3D
 		if marca:
@@ -287,10 +295,56 @@ func _queda(onde: Vector3, elemento: String, dano_base: int) -> void:
 					e["hp"] = maxi(1, e["hp"] - 3))
 
 
+## Estalactite que despenca: um cone grande de pedra (ou brasa), ponta para baixo.
+func _estalactite(elemento: String) -> Node3D:
+	var no := Node3D.new()
+	var mat := StandardMaterial3D.new()
+	if elemento == "fogo":
+		mat.albedo_color = Color("#5a2a1a")
+		mat.emission_enabled = true
+		mat.emission = Color("#ff6a20")
+		mat.emission_energy_multiplier = 2.5
+	else:
+		mat.albedo_color = Color("#6a5c58")
+		mat.roughness = 0.95
+	for i in 3:
+		var cone := CylinderMesh.new()
+		cone.top_radius = [0.75, 0.4, 0.3][i]
+		cone.bottom_radius = 0.0
+		cone.height = [2.2, 1.3, 1.0][i]
+		cone.radial_segments = 6
+		cone.rings = 1
+		cone.material = mat
+		var mi := MeshInstance3D.new()
+		mi.mesh = cone
+		mi.position = [Vector3(0, 1.1, 0), Vector3(0.45, 1.5, 0.2), Vector3(-0.35, 1.6, -0.3)][i]
+		no.add_child(mi)
+	# rastro de poeira caindo junto, para enxergar de longe
+	var rastro := CPUParticles3D.new()
+	rastro.amount = 24
+	rastro.lifetime = 0.5
+	rastro.mesh = BoxMesh.new()
+	(rastro.mesh as BoxMesh).size = Vector3.ONE * 0.12
+	var mp := StandardMaterial3D.new()
+	mp.albedo_color = Color("#ff9a40") if elemento == "fogo" else Color("#a89890")
+	if elemento == "fogo":
+		mp.emission_enabled = true
+		mp.emission = mp.albedo_color
+		mp.emission_energy_multiplier = 3.0
+	(rastro.mesh as BoxMesh).material = mp
+	rastro.position.y = 2.2
+	rastro.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	rastro.emission_sphere_radius = 0.6
+	rastro.gravity = Vector3(0, 6.0, 0)
+	no.add_child(rastro)
+	return no
+
+
 ## Chuva enche a sala de água; parou, a água escorre.
 func _alagar(delta: float) -> void:
 	var chovendo := atual == "chuva"
 	nivel_agua = move_toward(nivel_agua, 1.0 if chovendo else 0.0, delta / (10.0 if chovendo else 8.0))
+	RenderingServer.global_shader_parameter_set("molhado", clampf(nivel_agua * 2.5, 0.0, 1.0))
 	if m.sala == null:
 		return
 	if nivel_agua <= 0.001:

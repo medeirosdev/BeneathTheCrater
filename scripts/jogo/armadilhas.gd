@@ -60,7 +60,7 @@ func _espinhos(a: Dictionary, delta: float) -> void:
 		mat.emission_energy_multiplier = 0.2
 		a["atingidos"] = []
 	elif t < 2.4:
-		pontas.scale.y = 0.05 + 0.1 * absf(sin(t * 40.0))
+		pontas.scale.y = 0.05 + 0.06 * absf(sin(t * 40.0))
 		mat.emission_energy_multiplier = 1.0 + 3.0 * (t - 1.7) / 0.7
 		if antes < 1.7 and _perto_do_jogador(a["pos"], 7.0):
 			Som.tocar("perigo", a["pos"], -14.0, 1.6)
@@ -250,11 +250,12 @@ func _criar_espinhos(sala: Sala, a: Dictionary) -> void:
 	no.add_child(base)
 	var mat := _mat(COR_PERIGO, 0.2)
 	a["mat"] = mat
-	# brilho nas frestas
-	for k in 4:
-		var fresta := _caixa(Vector3(1.5, 0.02, 0.05), mat)
-		fresta.position = Vector3(0, 0.345, -0.6 + k * 0.4)
-		no.add_child(fresta)
+	# sem brilho vermelho: o aviso é a ponta dos espinhos tremendo na placa
+	for i in 4:
+		for j in 4:
+			var furo := _caixa(Vector3(0.14, 0.02, 0.14), _mat(Color("#121216"), 0.0))
+			furo.position = Vector3(-0.6 + i * 0.4, 0.345, -0.6 + j * 0.4)
+			no.add_child(furo)
 	var pontas := Node3D.new()
 	pontas.position.y = 0.34
 	var mat_ponta := _mat(Color("#c8d4e0"), 0.0)
@@ -264,12 +265,12 @@ func _criar_espinhos(sala: Sala, a: Dictionary) -> void:
 			var p := MeshInstance3D.new()
 			var cone := CylinderMesh.new()
 			cone.top_radius = 0.0
-			cone.bottom_radius = 0.09
-			cone.height = 0.55
+			cone.bottom_radius = 0.1
+			cone.height = 1.25
 			cone.radial_segments = 4
 			cone.material = mat_ponta
 			p.mesh = cone
-			p.position = Vector3(-0.6 + i * 0.4, 0.27, -0.6 + j * 0.4)
+			p.position = Vector3(-0.6 + i * 0.4, 0.62, -0.6 + j * 0.4)
 			pontas.add_child(p)
 	pontas.scale.y = 0.05
 	no.add_child(pontas)

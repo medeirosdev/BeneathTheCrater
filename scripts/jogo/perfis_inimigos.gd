@@ -343,5 +343,50 @@ static var _cache: Dictionary = {}
 static func de(nome: String) -> Dictionary:
 	if not _cache.has(nome):
 		var chave := nome if PERFIS.has(nome) else "goblin_catador"
-		_cache[nome] = AtaquesExtras.aplicar(chave, PERFIS[chave])
+		_cache[nome] = _armas(AtaquesExtras.aplicar(chave, PERFIS[chave]))
 	return _cache[nome]
+
+
+## Golpe de perto com a cara da arma de quem ataca:
+##   lâmina (espada, serra, foice)  corte largo em volta do corpo
+##   haste (lança, alabarda, corrente)  estocada fina e comprida à frente
+##   peso (martelo, clava, cadinho)  pancada redonda no chão à frente
+## Quem só atira ganha um empurrão de perto (não fica só nos projéteis).
+const LAMINA := ["corte", "combo", "varrida", "dupla", "braço-serra", "golpe duplo", "corte duplo", "talho"]
+const HASTE := ["estocada", "alabarda", "corrente", "galhada", "brocas", "lança", "ferrão"]
+const PESO := ["pancada", "cadinhada", "chave", "pé-de-cabra", "martelo", "marretada", "clava"]
+
+
+static func _armas(perfil: Dictionary) -> Dictionary:
+	var p := perfil.duplicate(true)
+	var tem_perto := false
+	for at: Dictionary in p["ataques"]:
+		if at["tipo"] in ["corpo", "corpo_area", "investida"] or at["tipo"] in AtaquesVariados.PERTO:
+			tem_perto = true
+		if at["tipo"] != "corpo":
+			continue
+		var nome: String = String(at["nome"]).to_lower()
+		if _tem(nome, PESO):
+			at["tipo"] = "corpo_area"
+			at["raio"] = 1.25 + 0.15 * float(at.get("dano", 2))
+			at["frente"] = maxf(0.9, float(at.get("alcance", 1.7)) * 0.6)
+			at["aviso"] = float(at.get("aviso", 0.6)) + 0.15
+		elif _tem(nome, HASTE):
+			at["alcance"] = float(at.get("alcance", 1.7)) + 1.1
+			at["arco"] = 0.93
+			at["forma_corte"] = "estocada"
+		elif _tem(nome, LAMINA):
+			at["arco"] = minf(float(at.get("arco", 0.35)), -0.75)
+			at["alcance"] = float(at.get("alcance", 1.7)) + 0.2
+			at["forma_corte"] = "giro"
+	if not tem_perto:
+		p["ataques"].append({"nome": "empurrão", "tipo": "corpo_area", "aviso": 0.55, "raio": 1.2, "frente": 0.6,
+			"dano": 2, "recarga": 2.4, "peso": 4, "efeitos": {"empurra": 1.6}})
+	return p
+
+
+static func _tem(nome: String, lista: Array) -> bool:
+	for k: String in lista:
+		if nome.contains(k):
+			return true
+	return false
